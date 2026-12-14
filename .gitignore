@@ -1,0 +1,36 @@
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local data, databases, and uploaded/private user files
+data/
+backend/data/
+uploads/
+resumes/
+*.db
+*.sqlite
+*.sqlite3
+*.pdf
+*.doc
+*.docx
+
+# Dependencies and generated artifacts
+node_modules/
+__pycache__/
+.venv/
+venv/
+dist/
+build/
+frontend/dist/
+backend/.venv/
+.pytest_cache/
+*.pyc
+*.log
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/

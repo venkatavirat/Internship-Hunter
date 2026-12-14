@@ -1,0 +1,158 @@
+# Progress Log
+
+## 2026-04-10 — Repository audit (initial)
+
+### Inspected
+
+- `PROJECT.md` and `PROGRESS.md` were empty; `backend/` and `frontend/` were empty.
+- Present files: `config/config.yaml`, `.env` (local secrets, gitignored), `.gitignore`.
+- Runtime: Python 3.14.0, Node 24.18.1, npm 11.16.0, Git 2.53.0, FastAPI 0.168.0, Uvicorn 0.43.0, SQLAlchemy 2.0.51, LiteLLM 1.113.4, pdfplumber available.
+- `.env` key names were inspected only; values were never printed.
+
+### Findings
+
+- The project was effectively unstarted: no application code, manifests, schema, or tests.
+- `config/config.yaml` used `gemini/gemini-3.8-flash` as primary and an NVIDIA NIM model as fallback.
+
+### Live provider verification (secrets redacted)
+
+- `gemini/gemini-3.5-flash-lite`: success.
+- `gemini/gemini-3.1-flash-lite-preview`: success.
+- `gemini/gemini-3.1-flash-lite`: success.
+- `gemini/gemini-3.8-flash`: timeout/unstable.
+- `gemini/gemini-flash-latest`: 503 high demand at test time.
+- NVIDIA NIM candidates: 403/404/410 for the configured key.
+
+### Decisions
+
+- Use verified free Gemini flash-lite models; do not use NVIDIA NIM or unstable Gemini models.
+- Keep provider keys in the backend only.
+- Use free public APIs Remotive and Arbeitnow for job discovery and local PDF parsing with pdfplumber.
+
+## 2026-04-10 — Foundation built
+
+### Config and security
+
+- Updated `config/config.yaml` to the verified Gemini models.
+- Added `.env.example` with blank secret values.
+- Hardened `.gitignore` for `.env`, local DBs, Python caches, and frontend build output.
+
+### Backend
+
+- Built FastAPI app with SQLite persistence, CORS, health check, profile, job search, analysis, resume assist, resume extraction, and application tracker CRUD.
+- Added AI service with structured JSON extraction, safe errors, provider fallback, timeout, and retry handling.
+- Added DB engine configuration that creates the SQLite parent directory automatically.
+
+### Frontend
+
+- Built React/Vite UI with Discover, Analyze Match, Resume Assist, Tracker, and Profile tabs.
+- Added `/api` dev proxy, loading/error/empty states, form validation, and per-action busy states.
+
+### Initial tests
+
+- Backend tests: 6 passed.
+- Frontend build passed.
+- Real job search and direct Gemini smoke checks succeeded.
+- Browser E2E was not yet automated.
+
+### Known issues at that point
+
+- LiteLLM proxy CLI startup was not verified; direct Gemini fallback worked.
+- NVIDIA NIM remained unusable and unused.
+- No git repository existed.
+
+## 2026-12-14 — Hardening and final verification
+
+### Backend changes
+
+- Reworked `ai_service.py`:
+  - explicit timeout and retry logic for transient provider failures;
+  - Gemini header-based key transport (keys never in URLs);
+  - configured fallback model chain;
+  - optional LiteLLM path enabled only when configured;
+  - secret redaction before logging or returning provider errors.
+- Added strict Pydantic validation/length limits to profile, analysis, resume, and application payloads; added `SkillGapItem` for typed skill-gap responses.
+- Added `GET /api/applications/{id}` and fixed conflict with the list route.
+- Added optional single-user Basic auth in `backend/app/auth.py`. The 401 response deliberately omits `WWW-Authenticate` so the SPA can show its own modal instead of a native browser dialog.
+- Health endpoint now reports non-secret AI mode/provider fields.
+- CORS allows configurable origins and the `Authorization` header.
+- `httpx` access logs are suppressed to avoid outbound URL leakage.
+- Added transport retries to `backend/scripts/smoke_api.py`.
+
+### Frontend changes
+
+- API client adds request timeouts, consistent error normalization, and Basic credential support.
+- Added sign-in modal for authenticated deployments.
+- Added auth-generation guard so stale unauthorized responses from initial page load cannot re-open the modal after sign-in.
+- Added input validation and per-action busy/disabled states for search, analysis, resume assist, saving jobs, and tracker updates.
+- Added empty state before first search and safe profile/resume prefill handling.
+- Fixed a React hook naming issue found by ESLint.
+- Final `npm run lint` and `npm run build` completed cleanly.
+
+### Automated tests
+
+- `cd backend; python -m pytest -q` → **17 passed**.
+- `RUN_LIVE_AI_TESTS=1 python -m pytest -q -k live_gemini` → **1 passed, 16 deselected**.
+- `python -m compileall -q app tests` → clean.
+- `npm run lint` → clean.
+- `npm run build` → production build succeeded.
+- New backend coverage includes:
+  - resume-assist success and AI-error handling;
+  - AI 503 behavior for analyze and resume;
+  - JSON extraction for plain and fenced output;
+  - transient retry helper;
+  - secret redaction;
+  - missing-provider error;
+  - optional Basic auth protection and secret-free health response;
+  - application CRUD/get and validation.
+
+### Real API smoke
+
+- `backend/scripts/smoke_api.py` passed against a running backend with real free Gemini calls and real public job results.
+- Recorded output included:
+
+```text
+INFO ai_mode=gemini_direct
+INFO jobs=3
+INFO analysis_model=gemini/gemini-3.5-flash-lite(direct) score=90
+INFO resume_model=gemini/gemini-3.1-flash-lite-preview(direct)
+SMOKE OK
+```
+
+- A later rerun encountered transient local loopback connection resets while starting/stopping temporary servers; transport retries were added. The final browser E2E below is the authoritative end-to-end verification.
+
+### Browser E2E
+
+- Selenium with headless Chrome verified the complete workflow with auth enabled:
+
+```text
+PASS app loads
+PASS sign-in modal accepts credentials
+PASS profile save + reload persists
+PASS job discovery returns 20 listings
+PASS listing opens in analysis tab
+PASS analysis shows score=30, strengths, gaps, recommendations
+PASS job saved to tracker
+PASS tracker status and notes update
+PASS resume upload extracts text
+PASS resume assistance returns truthful suggestions
+PASS no severe browser console errors
+E2E OK
+```
+
+- The script re-authenticates after refresh because credentials are intentionally memory-only.
+- Expected initial 401 console entries are filtered when auth is enabled; all other severe console errors fail the test.
+
+### Security checks
+
+- `.env` remains gitignored and was not printed or modified.
+- `.env.example` and `frontend/.env.example` contain no keys.
+- Secret-pattern scan over source/docs (excluding `.env`, lockfiles, binaries, and build output) → clean.
+- A fake key-like string in a redaction test fixture was replaced so the scan stays clean.
+- No commit, push, account creation, or deployment was performed; there is no git repository in the workspace.
+
+### Final state
+
+- All requested workflows are implemented and verified.
+- `PROJECT.md` contains the final architecture, features, commands, env vars, test results, limitations, and free deployment guidance.
+- Remaining limitations are documented in `PROJECT.md`: free-tier quotas, optional/unverified LiteLLM proxy, local SQLite scope, memory-only sign-in, and advisory AI output.

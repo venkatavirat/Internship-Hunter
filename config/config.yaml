@@ -1,0 +1,26 @@
+
+model_list:
+  # Primary: verified working on this project's Gemini key (free tier) during audit.
+  - model_name: internship-hunter
+    litellm_params:
+      model: gemini/gemini-3.5-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+
+  # Fallback: also verified working on free tier.
+  - model_name: gemini-flash-lite-preview
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite-preview
+      api_key: os.environ/GEMINI_API_KEY
+
+  # Optional extra fallback (same provider/key, different model).
+  - model_name: gemini-flash-lite-stable
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite
+      api_key: os.environ/GEMINI_API_KEY
+
+router_settings:
+  num_retries: 1
+  fallbacks:
+    - internship-hunter: ["gemini-flash-lite-preview", "gemini-flash-lite-stable"]
+  cooldown_time: 60
+  allowed_fails: 1
