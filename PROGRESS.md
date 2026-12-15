@@ -173,3 +173,28 @@ E2E OK
 - No deployment, provisioning, commit, push, git initialization, or live status change was performed.
 - No tests were run for this documentation/config update; prior verification results in `PROJECT.md` are unchanged.
 - Deployment remains pending user authorization. Need user input before acting on: Vercel project/account, durable Postgres provider/DSN, schema strategy (`DB_AUTO_CREATE=false` plus migrations), deployed Vercel origin for `FRONTEND_ORIGINS`, and Basic auth credentials.
+
+## 2026-12-15 — Full-stack activation and tracker fix
+
+### Root causes fixed
+
+- `TrackerPanel` called `setApps`, but `useDashboardState` did not return it; every notes keystroke threw `setApps is not a function` and the controlled input reverted. The hook now returns `setApps`.
+- The Selenium script appended to persisted profile fields on repeated runs; native email validation then blocked form submission. The script now clears fields before filling them.
+- `loadApps()` gained a silent mode so a failed background PATCH refresh no longer replaces the tracker with a skeleton and remounts inputs.
+- Job search now returns `warnings` when Remotive or Arbeitnow fail; Discover shows an informational banner instead of presenting an outage as “no results”.
+- `pip install -r requirements.txt` failed on Vercel because `litellm` conflicted with pinned `pydantic-settings`/`pyyaml`. LiteLLM moved to `backend/requirements-litellm.txt`; the app only uses it over HTTP. Python 3.12 is pinned for the service.
+- Gemini timeout/budget defaults and Vercel env values were reduced to 20/25 seconds to fit serverless execution.
+
+### Provisioning and deployment
+
+- Linked the repo to the existing `internship-hunter` Vercel project and changed its Root Directory from `frontend` to the repository root so root-level `vercel.json` Services apply.
+- Provisioned a free Supabase Postgres resource under the account’s existing Marketplace installation without reading or printing credentials.
+- Added backend support for injected `POSTGRES_URL`, explicit `init_db.py` schema bootstrap, non-secret production env vars, and kept all secrets backend-only.
+- A Services build was triggered from commit `ad7560f`; it built both services but failed on the dependency conflict described above. A corrected build is pending after the requirements fix.
+- `GEMINI_API_KEY` is still not configured in Vercel; production AI requires a key the user approves for production.
+
+### Verification
+
+- Backend: 18 tests passed.
+- Frontend: lint and production build passed.
+- Browser E2E: full workflow passed with real job APIs and real Gemini analysis/resume responses, including tracker note persistence after a tab round-trip and no severe browser console errors.

@@ -48,6 +48,7 @@ class JobSearchResponse(BaseModel):
     query: str
     count: int
     results: list[JobOut]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class AnalyzeRequest(BaseModel):

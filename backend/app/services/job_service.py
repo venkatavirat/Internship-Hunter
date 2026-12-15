@@ -80,10 +80,11 @@ def _normalize_arbeitnow(item: dict[str, Any], query: str) -> JobOut | None:
     )
 
 
-async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
+async def search_jobs_detailed(query: str, *, limit: int = 20) -> tuple[list[JobOut], list[str]]:
     query = (query or "").strip()
     limit = max(1, min(limit, 50))
     results: list[JobOut] = []
+    warnings: list[str] = []
     seen: set[tuple[str, str]] = set()
 
     async with httpx.AsyncClient(timeout=20.0, headers={"User-Agent": USER_AGENT}) as client:
@@ -91,7 +92,9 @@ async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
         try:
             params = {"search": query or "intern", "limit": 50}
             r = await client.get(REMOTIVE_URL, params=params)
-            if r.status_code == 200:
+            if r.status_code != 200:
+                warnings.append(f"Remotive returned HTTP {r.status_code}; results may be incomplete.")
+            else:
                 data = r.json()
                 for item in data.get("jobs", [])[:100]:
                     job = _normalize_remotive(item, query)
@@ -103,13 +106,15 @@ async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
                     seen.add(key)
                     results.append(job)
         except Exception:
-            # Source failure should not break the whole search.
-            pass
+            # One source failing must not break the whole search.
+            warnings.append("Remotive is temporarily unavailable; results may be incomplete.")
 
         # Arbeitnow
         try:
             r = await client.get(ARBEITNOW_URL)
-            if r.status_code == 200:
+            if r.status_code != 200:
+                warnings.append(f"Arbeitnow returned HTTP {r.status_code}; results may be incomplete.")
+            else:
                 data = r.json()
                 for item in data.get("data", [])[:200]:
                     job = _normalize_arbeitnow(item, query)
@@ -121,7 +126,7 @@ async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
                     seen.add(key)
                     results.append(job)
         except Exception:
-            pass
+            warnings.append("Arbeitnow is temporarily unavailable; results may be incomplete.")
 
     # Prefer items that look like internships when query mentions intern.
     def score(job: JobOut) -> int:
@@ -136,4 +141,10 @@ async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
         return -s
 
     results.sort(key=score)
-    return results[:limit]
+    return results[:limit], warnings
+
+
+async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
+    """Backward-compatible helper for callers that only need results."""
+    results, _warnings = await search_jobs_detailed(query, limit=limit)
+    return results

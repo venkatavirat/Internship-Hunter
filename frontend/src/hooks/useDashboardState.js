@@ -42,6 +42,7 @@ export function useDashboardState(setTab) {
   const [jobs, setJobs] = useState([])
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobsErr, setJobsErr] = useState('')
+  const [jobWarnings, setJobWarnings] = useState([])
   const [jobsSearched, setJobsSearched] = useState('')
   const [savingJobId, setSavingJobId] = useState(null)
 
@@ -175,10 +176,12 @@ export function useDashboardState(setTab) {
     }
     setJobsLoading(true)
     setJobsErr('')
+    setJobWarnings([])
     try {
       const data = await api.searchJobs(query.trim(), 20)
       setJobs(data.results || [])
       setJobsSearched(data.query)
+      setJobWarnings(data.warnings || [])
     } catch (error) {
       handleApiError(error, setJobsErr)
       setJobs([])
@@ -392,6 +395,7 @@ export function useDashboardState(setTab) {
     jobs,
     jobsLoading,
     jobsErr,
+    jobWarnings,
     jobsSearched,
     savingJobId,
     onSearch,

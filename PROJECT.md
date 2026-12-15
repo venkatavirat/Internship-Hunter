@@ -47,7 +47,7 @@ FastAPI backend
 ### Frontend layout
 
 - BrowserRouter routes: `/`, `/app`, `/privacy`, `/terms`, and custom 404.
-- `frontend/src/api.js` — typed API client with timeouts, 401 handling, and safe error messages; defaults to `/api`.
+- `frontend/src/api.js` — API client with timeouts, 401 handling, and safe error messages; defaults to `/api`.
 - `frontend/vite.config.js` — dev proxy `/api` to `http://127.0.0.1:8000`.
 - `frontend/src/styles.css` — responsive layout and sign-in modal styling.
 
@@ -206,15 +206,14 @@ INFO resume_model=gemini/gemini-3.1-flash-lite-preview(direct)
 SMOKE OK
 ```
 
-Browser E2E (Selenium/headless Chrome, authentication enabled) previously exercised the full workflow:
+Browser E2E (Selenium/headless Chrome) was rerun after the tracker state fix and passed the full workflow with real job APIs and real Gemini responses:
 
 ```text
 PASS app loads
-PASS sign-in modal accepts credentials
 PASS profile save + reload persists
 PASS job discovery returns 20 listings
 PASS listing opens in analysis tab
-PASS analysis shows score=30, strengths, gaps, recommendations
+PASS analysis shows score, strengths, gaps, recommendations
 PASS job saved to tracker
 PASS tracker status and notes update
 PASS resume upload extracts text
@@ -229,38 +228,37 @@ Run it with a backend on `:8000`, frontend on `:5173`, and `E2E_USER`/`E2E_PASS`
 python scripts\e2e_workflow.py
 ```
 
-A later smoke rerun hit transient local loopback resets while starting/stopping temporary servers; the script now retries transport errors, and the authoritative final browser-level verification is the passing E2E run above, which exercises the same endpoints through the Vite proxy. These are recorded prior results only; no new run is claimed by the Vercel readiness documentation update.
+The E2E script now clears fields before filling them, so repeated runs do not append to persisted profile values. Notes are verified after a tab round-trip, which confirms the PATCH persisted rather than only checking local optimistic state.
 
-## Vercel Services configuration (deployment pending user authorization)
+## Vercel Services configuration and deployment state
 
-`vercel.json` uses Vercel Services in beta. It declares two services in one project:
+`vercel.json` uses Vercel Services and declares two services in one project:
 
 - `web`: root `frontend/`, framework `vite`, `npm ci`, `npm run build`, output `dist`, plus a service-level SPA rewrite to `/index.html` for BrowserRouter routes.
-- `api`: root `backend/`, framework `fastapi`, runtime `python3.12`, entrypoint `app.main:app`, `pip install -r requirements.txt`.
+- `api`: root `backend/`, framework `fastapi`, entrypoint `app.main:app`, `pip install -r requirements.txt`. `backend/.python-version` pins Python 3.12 for reproducible remote builds.
 
-Top-level `rewrites` send `/api` and `/api/(.*)` to `{"destination":{"service":"api"}}` and send `/(.*)` to `{"destination":{"service":"web"}}`. These public ingress rewrites are required in services mode. Top-level build/runtime keys are not used. Custom entrypoint is set in `vercel.json`; a `[tool.vercel] entrypoint = "app.main:app"` entry in `pyproject.toml` is optional and not required.
+Top-level `rewrites` send `/api` and `/api/(.*)` to the `api` service and all other paths to the `web` service. The Vercel project root directory was changed from `frontend` to the repository root so this configuration is applied.
 
-Deployment checklist (no deployment has been performed):
+A free Supabase Postgres resource was provisioned through the existing Marketplace installation and connected to the project. Backend settings consume the injected pooled `POSTGRES_URL` when an explicit `DATABASE_URL` is absent. `DB_AUTO_CREATE=true` remains enabled so `create_all()` creates missing tables idempotently; `backend/scripts/init_db.py` is available for explicit schema bootstrap.
 
-1. Confirm current Vercel Services beta and Neon free-tier terms; do not assume pricing, limits, or availability.
-2. Provision or choose a durable Postgres database and set `DATABASE_URL` as a Vercel environment variable using a `postgres://` or `postgresql://` DSN. SSL is handled by the driver. SQLite is local-development only; Vercel storage is ephemeral.
-3. Set `DB_AUTO_CREATE=false` for managed Postgres and manage schema creation explicitly before serving traffic.
-4. Set `GEMINI_API_KEY` in backend/Vercel environment settings only; never in frontend env or build output.
-5. Set `FRONTEND_ORIGINS` to include the deployed Vercel origin, even though the frontend calls same-origin `/api` by default.
-6. Set both `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD` for the public deployment.
-7. Keep `VITE_API_BASE=/api` (default) so the Vite build uses the Vercel rewrite to the API service.
-8. Verify locally first: backend tests, frontend lint/build, and the smoke/E2E commands above; then deploy only after user authorization.
+An initial Services build reached both services but failed because `litellm` conflicted with the pinned `pydantic-settings`/`pyyaml`. LiteLLM was moved to `backend/requirements-litellm.txt` because the app only talks to it over HTTP. A corrected build is pending after that fix.
+
+Remaining deployment requirement:
+
+1. Set `GEMINI_API_KEY` as a backend-only Vercel environment variable using a key you approve for production. Never place it in frontend env or commit it.
+2. Confirm `FRONTEND_ORIGINS` includes the deployed origin; same-origin `/api` rewrites are already configured via `VITE_API_BASE=/api`.
+3. Set `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD` if the public dashboard should require the optional single-user Basic auth.
+4. After the key is in place, verify `/api/health`, job search, Gemini analysis, resume assist, tracker persistence, profile persistence, and SPA deep links on the live deployment.
 
 Reference docs: https://vercel.com/docs/services , https://vercel.com/docs/services/config-reference , https://vercel.com/docs/services/routing .
 
 ## Limitations
 
-- Public job APIs can be unavailable or rate-limited; a failed source is skipped rather than failing the whole search.
-- Gemini free-tier quotas and model availability can change; the fallback chain, `AI_TOTAL_BUDGET_SECONDS`, and safe `503` errors handle this but cannot guarantee quota.
+- Public job APIs can be unavailable or rate-limited. Warnings are now returned in `JobSearchResponse.warnings` and shown in Discover instead of looking like an empty result set.
+- Gemini free-tier quotas and model availability can change; the fallback chain, conservative timeout budget, and safe `503` errors handle this but cannot guarantee quota.
 - Basic auth is single-user and credentials are held in browser memory; refreshing the page requires signing in again when auth is enabled.
 - SQLite is appropriate for local/single-user use, not multi-tenant production or ephemeral Vercel filesystems.
 - AI output is advisory. The prompts discourage fabrication, but users must verify every claim before applying.
 - The LiteLLM proxy path is implemented but was not verified in this environment; direct Gemini is the verified path.
 - NVIDIA NIM is intentionally excluded because it was unusable with the available key.
-- Vercel Services and Postgres free-tier terms can change; deployment is pending authorization and no live status is claimed.
-- This workspace has no git repository; nothing was committed or pushed by this documentation update.
+- Production AI is not functional until a real `GEMINI_API_KEY` is configured in Vercel.

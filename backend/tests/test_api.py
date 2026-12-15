@@ -145,7 +145,7 @@ def test_application_validation():
 
 
 def test_jobs_search_normalizes(monkeypatch):
-    async def fake_search(query, limit=20):
+    async def fake_detailed_search(query, limit=20):
         return [
             job_service.JobOut(
                 id="1",
@@ -159,15 +159,16 @@ def test_jobs_search_normalizes(monkeypatch):
                 posted_at="",
                 job_type="internship",
             )
-        ]
+        ], ["Remotive is temporarily unavailable; results may be incomplete."]
 
-    monkeypatch.setattr("app.routers.jobs.search_jobs", fake_search)
+    monkeypatch.setattr("app.routers.jobs.search_jobs_detailed", fake_detailed_search)
     r = client.get("/api/jobs/search", params={"q": "python intern", "limit": 5})
     assert r.status_code == 200
     data = r.json()
     assert data["query"] == "python intern"
     assert data["count"] == 1
     assert data["results"][0]["title"] == "Backend Intern"
+    assert len(data["warnings"]) == 1
 
     assert client.get("/api/jobs/search", params={"q": ""}).status_code == 422
 

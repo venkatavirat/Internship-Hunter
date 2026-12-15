@@ -1,0 +1,4 @@
+# Optional local LiteLLM proxy dependencies.
+# The production app talks to the proxy over HTTP and does not import these packages.
+litellm==1.113.4
+pyyaml>=6.0.3,<7

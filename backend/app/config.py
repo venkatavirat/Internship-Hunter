@@ -37,12 +37,12 @@ class Settings(BaseSettings):
     ai_provider_mode: Literal["gemini", "litellm", "auto"] = "gemini"
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_models: str = "gemini-3.1-flash-lite-preview,gemini-3.1-flash-lite"
-    ai_timeout_seconds: float = 45.0
+    ai_timeout_seconds: float = 20.0
     ai_max_retries: int = 2
     ai_retry_delay_seconds: float = 1.0
     # Overall request budget keeps retries and model fallbacks inside serverless
     # function duration limits. Requests degrade to a safe 503 when exhausted.
-    ai_total_budget_seconds: float = 50.0
+    ai_total_budget_seconds: float = 25.0
 
     # LiteLLM proxy (optional). The app talks to the proxy via an OpenAI-compatible API.
     litellm_enabled: bool = False

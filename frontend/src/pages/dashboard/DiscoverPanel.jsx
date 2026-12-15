@@ -1,5 +1,5 @@
 import { ArrowSquareOut, MagnifyingGlass } from '@phosphor-icons/react'
-import { EmptyState, ErrorMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
+import { EmptyState, ErrorMsg, InfoMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
 export default function DiscoverPanel({ state }) {
@@ -9,6 +9,7 @@ export default function DiscoverPanel({ state }) {
     jobs,
     jobsLoading,
     jobsErr,
+    jobWarnings,
     jobsSearched,
     savingJobId,
     onSearch,
@@ -40,6 +41,12 @@ export default function DiscoverPanel({ state }) {
       </form>
 
       <ErrorMsg error={jobsErr} />
+
+      {jobWarnings.length > 0 && (
+        <InfoMsg>
+          {jobWarnings.join(' ')}
+        </InfoMsg>
+      )}
 
       {jobsSearched && (
         <p className="body-6 muted result-summary">
@@ -112,7 +119,9 @@ export default function DiscoverPanel({ state }) {
           icon={MagnifyingGlass}
           title="No results for that query"
         >
-          Try broader keywords such as intern, junior, or a skill name.
+          {jobWarnings.length > 0
+            ? 'The job sources reported a problem. Try again shortly or use broader keywords.'
+            : 'Try broader keywords such as intern, junior, or a skill name.'}
         </EmptyState>
       )}
     </section>

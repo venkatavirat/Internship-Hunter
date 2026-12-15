@@ -5,10 +5,8 @@ pydantic==2.12.5
 pydantic-settings==2.8.1
 sqlalchemy==2.0.51
 httpx==0.28.1
-litellm==1.113.4
 pdfplumber==0.11.9
 python-multipart==0.0.20
-pyyaml==6.0.2
 psycopg[binary]==3.3.10
 pytest==8.3.5
 pytest-asyncio==0.26.0

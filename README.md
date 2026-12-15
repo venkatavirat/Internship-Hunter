@@ -69,15 +69,15 @@ npm run lint
 npm run build
 ```
 
-See `PROJECT.md` for the previously verified test/smoke/E2E results, architecture, environment variable reference, API endpoints, limitations, and Vercel readiness notes. See `PROGRESS.md` for the dated development and verification log. No new test run is claimed by this documentation update.
+See `PROJECT.md` for architecture, environment variable reference, API endpoints, limitations, and the latest verification results. See `PROGRESS.md` for the dated development and verification log.
 
-## Vercel readiness (deployment pending user authorization)
+## Vercel deployment
 
-`vercel.json` configures Vercel Services with a Vite `web` service and a FastAPI `api` service. Top-level rewrites send `/api` and `/api/*` to the API service and all other paths to the frontend service so BrowserRouter routes such as `/app`, `/privacy`, and `/terms` load correctly. The frontend should keep `VITE_API_BASE=/api` (the default); no separate backend origin is needed on Vercel.
+`vercel.json` configures Vercel Services with a Vite `web` service and a FastAPI `api` service. Top-level rewrites send `/api` and `/api/*` to the API service and all other paths to the frontend service so BrowserRouter routes such as `/app`, `/privacy`, and `/terms` load correctly. `VITE_API_BASE=/api` (the default) keeps frontend calls same-origin.
 
-Before deploying, set these in the Vercel project environment: a Postgres `DATABASE_URL` (`postgres://` or `postgresql://`), `DB_AUTO_CREATE` (usually `false` with managed Postgres), `GEMINI_API_KEY`, `FRONTEND_ORIGINS` including the deployed origin, and both `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD`. SQLite and local files are not durable on Vercel, and the key stays backend-only. See `PROJECT.md` for the full checklist.
+The project is rooted at the repository root, and a free Supabase Postgres resource is connected through the Marketplace integration. The backend reads the pooled `POSTGRES_URL` automatically when `DATABASE_URL` is not explicitly set. A corrected production build is pending after moving optional LiteLLM dependencies out of the runtime requirements.
 
-Nothing has been deployed or made live by this repository update.
+Production AI still requires a real `GEMINI_API_KEY` in the Vercel project environment. Optionally set `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD` to enable single-user Basic auth. Never put provider keys in frontend env vars or commit them. See `PROJECT.md` for the full checklist.
 
 ## Security
 
