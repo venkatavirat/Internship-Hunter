@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     app_name: str = "AI Internship Hunter"
     app_env: str = "development"
     database_url: str = f"sqlite:///{(REPO_ROOT / 'data' / 'internship_hunter.db').as_posix()}"
+    # Create tables on startup. Keep enabled for local SQLite and a fresh Postgres
+    # database. Disable only after schema migrations are managed separately.
+    db_auto_create: bool = True
 
     # Optional single-user Basic auth. Leave blank for local development;
     # set both values for any public deployment.
@@ -34,6 +37,9 @@ class Settings(BaseSettings):
     ai_timeout_seconds: float = 45.0
     ai_max_retries: int = 2
     ai_retry_delay_seconds: float = 1.0
+    # Overall request budget keeps retries and model fallbacks inside serverless
+    # function duration limits. Requests degrade to a safe 503 when exhausted.
+    ai_total_budget_seconds: float = 50.0
 
     # LiteLLM proxy (optional). The app talks to the proxy via an OpenAI-compatible API.
     litellm_enabled: bool = False

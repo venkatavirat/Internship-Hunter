@@ -345,6 +345,7 @@ def test_chat_json_reports_missing_provider(monkeypatch):
             ai_timeout_seconds=1,
             ai_max_retries=1,
             ai_retry_delay_seconds=0,
+            ai_total_budget_seconds=1,
         ),
     )
     try:

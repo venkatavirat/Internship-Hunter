@@ -11,11 +11,13 @@ from pathlib import Path
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 from selenium.common.exceptions import ElementClickInterceptedException, TimeoutException
 
-BASE = os.getenv("E2E_BASE_URL", "http://127.0.0.1:5173")
+BASE = os.getenv("E2E_BASE_URL", "http://127.0.0.1:5173").rstrip("/")
+DASHBOARD_URL = BASE if BASE.endswith("/app") else f"{BASE}/app"
 wait = None
 driver = None
 
@@ -81,7 +83,7 @@ def main():
     wait = WebDriverWait(driver, 120)
 
     try:
-        driver.get(BASE)
+        driver.get(DASHBOARD_URL)
         wait.until(EC.presence_of_element_located((By.XPATH, "//h1[normalize-space()='AI Internship Hunter']")))
         log("app loads")
         sign_in_if_needed()
@@ -100,8 +102,8 @@ def main():
         )
         textarea_by_label("Resume text").send_keys(resume_text)
         save_btn = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Save profile']")))
-        save_btn.click()
-        wait.until(EC.presence_of_element_located((By.XPATH, "//div[contains(@class,'success')][contains(text(),'Profile saved')]")))
+        driver.execute_script("arguments[0].scrollIntoView({block:'center'}); arguments[0].click();", save_btn)
+        wait.until(EC.presence_of_element_located((By.XPATH, "//*[contains(@class,'message') and contains(@class,'success') and contains(.,'Profile saved')]")))
         driver.refresh()
         wait.until(EC.presence_of_element_located((By.XPATH, "//h1[normalize-space()='AI Internship Hunter']")))
         sign_in_if_needed()
@@ -135,7 +137,7 @@ def main():
         score = int(driver.find_element(By.CSS_SELECTOR, ".score").text.strip())
         assert 0 <= score <= 100
         for heading in ("Strengths", "Gaps", "Recommendations"):
-            assert driver.find_elements(By.XPATH, f"//div[contains(@class,'section-title')][normalize-space()='{heading}']")
+            assert driver.find_elements(By.XPATH, f"//*[contains(@class,'section-title')][normalize-space()='{heading}']")
         log(f"analysis shows score={score}, strengths, gaps, recommendations")
 
         # Save a job to tracker from Discover.
@@ -150,10 +152,14 @@ def main():
         status = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "table tbody tr select.status-select")))
         Select(status).select_by_value("applied")
         wait.until(lambda d: Select(d.find_element(By.CSS_SELECTOR, "table tbody tr select.status-select")).first_selected_option.get_attribute("value") == "applied")
-        notes = driver.find_element(By.CSS_SELECTOR, "table tbody tr input[type='text']")
-        notes.clear()
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "table tbody tr select.status-select").is_enabled())
+        notes = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "table tbody tr input[type='text']")))
+        driver.execute_script("arguments[0].scrollIntoView({block:'center'});", notes)
+        notes.click()
+        notes.send_keys(Keys.CONTROL, "a")
         notes.send_keys("Applied via E2E test")
-        notes.send_keys("\t")
+        # blur via JS to trigger React onBlur save handler
+        driver.execute_script("arguments[0].blur();", notes)
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "table tbody tr input[type='text']").get_attribute("value") == "Applied via E2E test")
         log("tracker status and notes update")
 
@@ -168,7 +174,7 @@ def main():
         log("resume upload extracts text")
         suggest_btn = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Get suggestions']")))
         suggest_btn.click()
-        wait.until(EC.presence_of_element_located((By.XPATH, "//div[contains(@class,'section-title')][normalize-space()='Tailored summary']")))
+        wait.until(EC.presence_of_element_located((By.XPATH, "//*[contains(@class,'section-title')][normalize-space()='Tailored summary']")))
         assert driver.find_element(By.CSS_SELECTOR, ".pre").text.strip()
         log("resume assistance returns truthful suggestions")
 

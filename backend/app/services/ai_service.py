@@ -92,39 +92,39 @@ def _extract_json(text: str) -> dict[str, Any]:
     raise AITransientError("AI response was not valid JSON")
 
 
+def _budget_exhausted(deadline: float | None) -> bool:
+    return deadline is not None and asyncio.get_running_loop().time() >= deadline
+
+
 async def _with_retries(
     operation: Callable[[], Awaitable[tuple[str, str]]],
     *,
     attempts: int,
     delay_seconds: float,
     label: str,
+    deadline: float | None = None,
 ) -> tuple[str, str]:
-    """Retry transient provider failures with exponential backoff. Never retries auth/validation errors."""
+    """Retry transient failures with backoff, bounded by the overall request budget."""
     attempts = max(1, attempts)
     last: Exception | None = None
     for index in range(attempts):
+        if _budget_exhausted(deadline):
+            raise AIServiceError(f"{label} exceeded the request budget")
         try:
             return await operation()
-        except AITransientError as exc:
-            last = exc
+        except (AITransientError, httpx.TimeoutException, httpx.TransportError) as exc:
+            if isinstance(exc, AITransientError):
+                last = exc
+            elif isinstance(exc, httpx.TimeoutException):
+                last = AITransientError(f"timeout ({type(exc).__name__})")
+            else:
+                last = AITransientError(f"network error ({type(exc).__name__})")
             if index + 1 >= attempts:
-                raise AIServiceError(f"{label} failed after {attempts} attempt(s): {exc}") from exc
+                raise AIServiceError(f"{label} failed after {attempts} attempt(s): {last}") from exc
             wait = delay_seconds * (2**index)
+            if deadline is not None and asyncio.get_running_loop().time() + wait >= deadline:
+                raise AIServiceError(f"{label} request budget reached before retry") from exc
             logger.warning("%s transient failure (%s), retrying in %.1fs", label, type(exc).__name__, wait)
-            await asyncio.sleep(wait)
-        except httpx.TimeoutException as exc:
-            last = AITransientError(f"timeout ({type(exc).__name__})")
-            if index + 1 >= attempts:
-                raise AIServiceError(f"{label} failed after {attempts} attempt(s): {last}") from exc
-            wait = delay_seconds * (2**index)
-            logger.warning("%s timeout, retrying in %.1fs", label, wait)
-            await asyncio.sleep(wait)
-        except httpx.TransportError as exc:
-            last = AITransientError(f"network error ({type(exc).__name__})")
-            if index + 1 >= attempts:
-                raise AIServiceError(f"{label} failed after {attempts} attempt(s): {last}") from exc
-            wait = delay_seconds * (2**index)
-            logger.warning("%s network error, retrying in %.1fs", label, wait)
             await asyncio.sleep(wait)
     # Defensive fallback; loop always returns or raises.
     raise AIServiceError(f"{label} failed: {type(last).__name__ if last else 'unknown error'}")
@@ -158,13 +158,18 @@ async def _call_litellm_once(messages: list[dict[str, str]]) -> tuple[str, str]:
     return content, model_used
 
 
-async def _call_litellm_provider(messages: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
+async def _call_litellm_provider(
+    messages: list[dict[str, str]],
+    *,
+    deadline: float | None = None,
+) -> tuple[dict[str, Any], str]:
     settings = get_settings()
     content, model_used = await _with_retries(
         partial(_call_litellm_once, messages),
         attempts=settings.ai_max_retries,
         delay_seconds=settings.ai_retry_delay_seconds,
         label="LiteLLM proxy",
+        deadline=deadline,
     )
     return _extract_json(content), model_used
 
@@ -210,7 +215,11 @@ async def _call_gemini_once(messages: list[dict[str, str]], model: str) -> tuple
     return text, f"gemini/{model}(direct)"
 
 
-async def _call_gemini_provider(messages: list[dict[str, str]]) -> tuple[dict[str, Any], str]:
+async def _call_gemini_provider(
+    messages: list[dict[str, str]],
+    *,
+    deadline: float | None = None,
+) -> tuple[dict[str, Any], str]:
     settings = get_settings()
     models = [settings.gemini_model]
     models.extend(m.strip() for m in settings.gemini_fallback_models.split(",") if m.strip())
@@ -218,12 +227,15 @@ async def _call_gemini_provider(messages: list[dict[str, str]]) -> tuple[dict[st
     models = list(dict.fromkeys(models))
     last_error: AIServiceError | None = None
     for model in models:
+        if _budget_exhausted(deadline):
+            raise AIServiceError("Gemini request budget exceeded")
         try:
             content, model_used = await _with_retries(
                 partial(_call_gemini_once, messages, model),
                 attempts=settings.ai_max_retries,
                 delay_seconds=settings.ai_retry_delay_seconds,
                 label=f"Gemini {model}",
+                deadline=deadline,
             )
             return _extract_json(content), model_used
         except AIServiceError as exc:
@@ -239,23 +251,27 @@ async def chat_json(system: str, user: str) -> tuple[dict[str, Any], str]:
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
+    budget_seconds = getattr(settings, "ai_total_budget_seconds", 50.0)
+    deadline = asyncio.get_running_loop().time() + budget_seconds
+    gemini = partial(_call_gemini_provider, deadline=deadline)
+    litellm = partial(_call_litellm_provider, deadline=deadline)
 
     providers: list[tuple[str, Callable[[list[dict[str, str]]], Awaitable[tuple[dict[str, Any], str]]]]] = []
     if settings.ai_provider_mode == "gemini":
         if settings.gemini_api_key:
-            providers.append(("gemini", _call_gemini_provider))
+            providers.append(("gemini", gemini))
         if settings.litellm_enabled:
-            providers.append(("litellm", _call_litellm_provider))
+            providers.append(("litellm", litellm))
     elif settings.ai_provider_mode == "litellm":
         if settings.litellm_enabled:
-            providers.append(("litellm", _call_litellm_provider))
+            providers.append(("litellm", litellm))
         if settings.gemini_api_key:
-            providers.append(("gemini", _call_gemini_provider))
+            providers.append(("gemini", gemini))
     else:  # auto: use configured providers in a sensible order.
         if settings.gemini_api_key:
-            providers.append(("gemini", _call_gemini_provider))
+            providers.append(("gemini", gemini))
         if settings.litellm_enabled:
-            providers.append(("litellm", _call_litellm_provider))
+            providers.append(("litellm", litellm))
 
     if not providers:
         raise AIServiceError(

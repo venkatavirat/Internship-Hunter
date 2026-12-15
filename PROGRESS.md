@@ -156,3 +156,20 @@ E2E OK
 - All requested workflows are implemented and verified.
 - `PROJECT.md` contains the final architecture, features, commands, env vars, test results, limitations, and free deployment guidance.
 - Remaining limitations are documented in `PROJECT.md`: free-tier quotas, optional/unverified LiteLLM proxy, local SQLite scope, memory-only sign-in, and advisory AI output.
+
+## 2026-12-14 — Frontend routing and Vercel readiness documentation
+
+### Documentation and configuration only
+
+- Updated `README.md` to describe BrowserRouter routes `/`, `/app`, `/privacy`, `/terms`, and custom 404, plus local dev vs Vercel behavior.
+- Updated `PROJECT.md` to reflect Vercel Services configuration, Postgres-vs-SQLite persistence, backend env additions (`DB_AUTO_CREATE`, `AI_TOTAL_BUDGET_SECONDS`), auth/origin requirements for public deployments, and a deployment checklist. Historical test/smoke/E2E results remain labeled as previously verified; no new tests were run by this update.
+- Added `vercel.json` with `web` (Vite) and `api` (FastAPI module-level app) services, top-level `/api` rewrites to the API service, catch-all rewrite to the web service, and a web service-level SPA rewrite to `/index.html`.
+- Updated `.env.example` with `DB_AUTO_CREATE`, `AI_TOTAL_BUDGET_SECONDS`, Postgres DSN guidance, Vercel origin guidance, and production auth notes using names/placeholders only.
+- Updated `frontend/.env.example` to state `VITE_API_BASE` is optional, build-time only, and `/api` is correct for Vercel and local dev.
+- Did not create `pyproject.toml`: the service entrypoint in `vercel.json` is sufficient, and an optional `[tool.vercel]` entry is not required.
+
+### Verification and decisions
+
+- No deployment, provisioning, commit, push, git initialization, or live status change was performed.
+- No tests were run for this documentation/config update; prior verification results in `PROJECT.md` are unchanged.
+- Deployment remains pending user authorization. Need user input before acting on: Vercel project/account, durable Postgres provider/DSN, schema strategy (`DB_AUTO_CREATE=false` plus migrations), deployed Vercel origin for `FRONTEND_ORIGINS`, and Basic auth credentials.

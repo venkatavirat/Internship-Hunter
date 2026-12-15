@@ -11,12 +11,20 @@ class Base(DeclarativeBase):
     pass
 
 
+def _normalize_db_url(url: str) -> str:
+    # Accept common Postgres URL forms and use the installed psycopg v3 driver.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def _make_engine(url: str | None = None):
     settings = get_settings()
-    db_url = url or settings.database_url
-    connect_args = {}
+    db_url = _normalize_db_url(url or settings.database_url)
     if db_url.startswith("sqlite"):
-        connect_args["check_same_thread"] = False
+        connect_args = {"check_same_thread": False}
         try:
             parsed = make_url(db_url)
             db_path = parsed.database
@@ -25,7 +33,18 @@ def _make_engine(url: str | None = None):
         except Exception:
             # Let SQLAlchemy surface a clear error if the URL is invalid.
             pass
-    return create_engine(db_url, connect_args=connect_args, future=True)
+        return create_engine(db_url, connect_args=connect_args, future=True)
+
+    # Serverless Postgres connections survive cold starts and idle reconnects better
+    # with pre-ping and a small per-instance pool.
+    return create_engine(
+        db_url,
+        future=True,
+        pool_pre_ping=True,
+        pool_recycle=1800,
+        pool_size=1,
+        max_overflow=2,
+    )
 
 
 engine = _make_engine()
@@ -49,6 +68,8 @@ def get_db() -> Generator:
 
 
 def init_db() -> None:
+    if not get_settings().db_auto_create:
+        return
     # Import models so metadata is registered.
     from .models import db_models  # noqa: F401
 

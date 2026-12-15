@@ -12,11 +12,21 @@ A free, local-first web app that helps students discover internships, analyze jo
 
 ## Tech stack
 
-- Backend: Python, FastAPI, SQLAlchemy, SQLite, `httpx`, `pdfplumber`.
-- Frontend: React, Vite.
+- Backend: Python, FastAPI, SQLAlchemy, SQLite locally, optional Postgres in production.
+- Frontend: React, Vite, BrowserRouter.
 - AI: free Gemini direct API by default, with an optional local LiteLLM proxy. Provider keys stay backend-only.
 
-## Quick start
+## Pages and routes
+
+| Route | Purpose | Access |
+|---|---|---|
+| `/` | Public landing page | Public |
+| `/app` | Dashboard with job discovery, analysis, resume assist, tracker, and profile | Protected in public deployments via single-user Basic auth |
+| `/privacy` | Privacy information | Public |
+| `/terms` | Terms of use | Public |
+| custom 404 | Shown for unknown routes | Public |
+
+## Quick start (local development)
 
 ### 1. Configure environment
 
@@ -24,7 +34,7 @@ A free, local-first web app that helps students discover internships, analyze jo
 Copy-Item .env.example .env
 ```
 
-Fill in `GEMINI_API_KEY` in `.env` with your own free key. Never commit `.env` or share real keys.
+Fill in `GEMINI_API_KEY` in `.env` with your own free key. Never commit `.env` or share real keys. SQLite is the default local database.
 
 ### 2. Backend
 
@@ -46,9 +56,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. The Vite dev server proxies `/api` to the backend.
+Open `http://localhost:5173`. The Vite dev server proxies `/api` to the backend. No frontend env file is needed for local development.
 
-## Tests
+## Local verification commands
 
 ```powershell
 cd backend
@@ -59,13 +69,21 @@ npm run lint
 npm run build
 ```
 
-See `PROJECT.md` for the full architecture, environment variable reference, API endpoints, verification results, limitations, and free deployment guidance. See `PROGRESS.md` for the development and verification log.
+See `PROJECT.md` for the previously verified test/smoke/E2E results, architecture, environment variable reference, API endpoints, limitations, and Vercel readiness notes. See `PROGRESS.md` for the dated development and verification log. No new test run is claimed by this documentation update.
+
+## Vercel readiness (deployment pending user authorization)
+
+`vercel.json` configures Vercel Services with a Vite `web` service and a FastAPI `api` service. Top-level rewrites send `/api` and `/api/*` to the API service and all other paths to the frontend service so BrowserRouter routes such as `/app`, `/privacy`, and `/terms` load correctly. The frontend should keep `VITE_API_BASE=/api` (the default); no separate backend origin is needed on Vercel.
+
+Before deploying, set these in the Vercel project environment: a Postgres `DATABASE_URL` (`postgres://` or `postgresql://`), `DB_AUTO_CREATE` (usually `false` with managed Postgres), `GEMINI_API_KEY`, `FRONTEND_ORIGINS` including the deployed origin, and both `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD`. SQLite and local files are not durable on Vercel, and the key stays backend-only. See `PROJECT.md` for the full checklist.
+
+Nothing has been deployed or made live by this repository update.
 
 ## Security
 
 - `.env`, local databases, uploaded resumes, and generated artifacts are gitignored.
 - Only `.env.example` files with blank placeholders are committed.
 - AI provider keys are read only by the backend and are never sent to the frontend or printed in logs.
-- Optional single-user Basic auth is available for public deployments via `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD`.
+- Single-user Basic auth is available for public deployments via `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD`.
 
 AI suggestions are advisory. Verify all claims before applying.
