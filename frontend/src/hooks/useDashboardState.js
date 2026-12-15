@@ -97,9 +97,12 @@ export function useDashboardState(setTab) {
     }
   }, [handleApiError])
 
-  const loadApps = useCallback(async () => {
+  const loadApps = useCallback(async (options = {}) => {
     const epoch = authEpochRef.current
-    setAppsLoading(true)
+    // Background refreshes must not replace the table with a skeleton and
+    // remount inputs while a user is editing a row.
+    const silent = Boolean(options?.silent)
+    if (!silent) setAppsLoading(true)
     setAppsErr('')
     try {
       const data = await api.listApplications()
@@ -109,7 +112,7 @@ export function useDashboardState(setTab) {
       handleApiError(error, setAppsErr, epoch)
       return false
     } finally {
-      setAppsLoading(false)
+      if (!silent) setAppsLoading(false)
     }
   }, [handleApiError])
 
@@ -210,11 +213,11 @@ export function useDashboardState(setTab) {
         job_description: job.description || '',
         match_score: null,
       })
-      await loadApps()
+      await loadApps({ silent: true })
       setTab('tracker')
     } catch (error) {
       handleApiError(error, setAppsErr)
-      setTab('tracker')
+      // Stay on Discover so the user can retry or inspect the error.
     } finally {
       setSavingJobId(null)
     }
@@ -335,7 +338,8 @@ export function useDashboardState(setTab) {
     } catch (error) {
       if (updateSeq.current[id] === seq) {
         handleApiError(error, setAppsErr)
-        await loadApps()
+        // Restore server state without hiding the table or remounting inputs.
+        await loadApps({ silent: true })
       }
     } finally {
       if (updateSeq.current[id] === seq) {
@@ -419,6 +423,7 @@ export function useDashboardState(setTab) {
     onResumeAssist,
     onResumeUpload,
     apps,
+    setApps,
     appsLoading,
     appsErr,
     updatingAppId,

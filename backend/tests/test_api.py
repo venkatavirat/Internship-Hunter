@@ -10,7 +10,7 @@ Path("./test_internship_hunter.db").unlink(missing_ok=True)
 
 from fastapi.testclient import TestClient
 
-from app.db import configure_engine, init_db
+from app.db import _configured_database_url, configure_engine, init_db
 from app.main import app
 from app.models.schemas import AnalyzeResponse, ResumeAssistResponse
 from app.services import ai_service, job_service
@@ -19,6 +19,18 @@ from app.services import ai_service, job_service
 configure_engine(os.environ["DATABASE_URL"])
 init_db()
 client = TestClient(app)
+
+
+def test_database_url_prefers_explicit_value_then_pooled_postgres():
+    settings = SimpleNamespace(
+        database_url="sqlite:///fallback.db",
+        postgres_url="postgresql://pooled.example/db",
+        model_fields_set=set(),
+    )
+    assert _configured_database_url(settings) == "postgresql://pooled.example/db"
+
+    settings.model_fields_set = {"database_url"}
+    assert _configured_database_url(settings) == "sqlite:///fallback.db"
 
 
 def test_health():

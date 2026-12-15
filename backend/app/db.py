@@ -20,9 +20,18 @@ def _normalize_db_url(url: str) -> str:
     return url
 
 
+def _configured_database_url(settings=None) -> str:
+    settings = settings or get_settings()
+    # An explicitly supplied DATABASE_URL always wins. Otherwise prefer the
+    # pooled URL injected by the Vercel Marketplace Postgres integration.
+    if "database_url" in settings.model_fields_set and settings.database_url:
+        return settings.database_url
+    return settings.postgres_url or settings.database_url
+
+
 def _make_engine(url: str | None = None):
     settings = get_settings()
-    db_url = _normalize_db_url(url or settings.database_url)
+    db_url = _normalize_db_url(url or _configured_database_url(settings))
     if db_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
         try:

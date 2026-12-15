@@ -1,4 +1,5 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
     "web": {
       "root": "frontend/",
@@ -16,7 +17,6 @@
     "api": {
       "root": "backend/",
       "framework": "fastapi",
-      "runtime": "python3.12",
       "entrypoint": "app.main:app",
       "installCommand": "pip install -r requirements.txt"
     }

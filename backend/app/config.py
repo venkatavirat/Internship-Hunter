@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     app_name: str = "AI Internship Hunter"
     app_env: str = "development"
     database_url: str = f"sqlite:///{(REPO_ROOT / 'data' / 'internship_hunter.db').as_posix()}"
+    # Marketplace Postgres integrations provide a pooled URL under this name.
+    # Prefer it when DATABASE_URL was not explicitly set.
+    postgres_url: str = ""
     # Create tables on startup. Keep enabled for local SQLite and a fresh Postgres
     # database. Disable only after schema migrations are managed separately.
     db_auto_create: bool = True

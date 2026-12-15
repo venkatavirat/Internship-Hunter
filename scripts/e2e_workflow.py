@@ -11,7 +11,6 @@ from pathlib import Path
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 from selenium.common.exceptions import ElementClickInterceptedException, TimeoutException
@@ -69,6 +68,19 @@ def textarea_by_label(label):
     )
 
 
+def fill_field(label, value):
+    """Replace a field value so repeated runs stay idempotent."""
+    element = field_by_label(label)
+    element.clear()
+    element.send_keys(value)
+
+
+def fill_textarea(label, value):
+    element = textarea_by_label(label)
+    element.clear()
+    element.send_keys(value)
+
+
 def main():
     global wait, driver
     options = Options()
@@ -90,17 +102,17 @@ def main():
 
         # Profile save + reload.
         click_tab("Profile")
-        field_by_label("Name").send_keys("E2E Student")
-        field_by_label("Email").send_keys("e2e@example.com")
-        field_by_label("Location").send_keys("Remote")
-        field_by_label("Education").send_keys("BSc Computer Science")
-        field_by_label("Skills").send_keys("Python, SQL, FastAPI")
-        field_by_label("Interests / target roles").send_keys("backend internships")
+        fill_field("Name", "E2E Student")
+        fill_field("Email", "e2e@example.com")
+        fill_field("Location", "Remote")
+        fill_field("Education", "BSc Computer Science")
+        fill_field("Skills", "Python, SQL, FastAPI")
+        fill_field("Interests / target roles", "backend internships")
         resume_text = (
             "E2E Student. Built Python REST APIs with FastAPI and SQL for a university project. "
             "Used Git and wrote unit tests with pytest."
         )
-        textarea_by_label("Resume text").send_keys(resume_text)
+        fill_textarea("Resume text", resume_text)
         save_btn = wait.until(EC.element_to_be_clickable((By.XPATH, "//button[normalize-space()='Save profile']")))
         driver.execute_script("arguments[0].scrollIntoView({block:'center'}); arguments[0].click();", save_btn)
         wait.until(EC.presence_of_element_located((By.XPATH, "//*[contains(@class,'message') and contains(@class,'success') and contains(.,'Profile saved')]")))
@@ -155,11 +167,14 @@ def main():
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "table tbody tr select.status-select").is_enabled())
         notes = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "table tbody tr input[type='text']")))
         driver.execute_script("arguments[0].scrollIntoView({block:'center'});", notes)
-        notes.click()
-        notes.send_keys(Keys.CONTROL, "a")
+        notes.clear()
         notes.send_keys("Applied via E2E test")
-        # blur via JS to trigger React onBlur save handler
+        # Blur via JS to trigger React's save handler, then verify the value
+        # survives a tab round-trip (i.e. the PATCH actually persisted).
         driver.execute_script("arguments[0].blur();", notes)
+        wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "table tbody tr input[type='text']").get_attribute("value") == "Applied via E2E test")
+        click_tab("Discover")
+        click_tab("Tracker")
         wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "table tbody tr input[type='text']").get_attribute("value") == "Applied via E2E test")
         log("tracker status and notes update")
 
