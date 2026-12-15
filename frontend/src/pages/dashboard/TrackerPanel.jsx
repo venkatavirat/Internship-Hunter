@@ -84,7 +84,7 @@ export default function TrackerPanel({ state }) {
                       className="status-select body-6"
                       value={application.status}
                       disabled={updatingAppId === application.id}
-                      onChange={(event) => updateApp(application.id, { status: event.target.value, notes: application.notes || '' })}
+                      onChange={(event) => updateApp(application.id, { status: event.target.value })}
                       aria-label={`Status for ${application.title}`}
                     >
                       {STATUSES.map((status) => (

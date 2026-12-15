@@ -308,18 +308,39 @@ export function useDashboardState(setTab) {
     }
   }
 
+  const updateSeq = useRef({})
+
   async function updateApp(id, patch) {
+    const seq = (updateSeq.current[id] || 0) + 1
+    updateSeq.current[id] = seq
     setUpdatingAppId(id)
     setAppsErr('')
+    // Optimistic local update. Merge back only fields that were patched so a
+    // slower/stale PATCH response (e.g. status) cannot overwrite a newer local
+    // edit (e.g. notes) when updates overlap.
     setApps((previous) => previous.map((item) => (item.id === id ? { ...item, ...patch } : item)))
     try {
       const updated = await api.updateApplication(id, patch)
-      setApps((previous) => previous.map((item) => (item.id === id ? updated : item)))
+      if (updateSeq.current[id] === seq) {
+        setApps((previous) => previous.map((item) => {
+          if (item.id !== id) return item
+          const next = { ...item }
+          for (const key of Object.keys(patch)) {
+            if (Object.prototype.hasOwnProperty.call(updated, key)) next[key] = updated[key]
+          }
+          if (Object.prototype.hasOwnProperty.call(updated, 'updated_at')) next.updated_at = updated.updated_at
+          return next
+        }))
+      }
     } catch (error) {
-      handleApiError(error, setAppsErr)
-      await loadApps()
+      if (updateSeq.current[id] === seq) {
+        handleApiError(error, setAppsErr)
+        await loadApps()
+      }
     } finally {
-      setUpdatingAppId(null)
+      if (updateSeq.current[id] === seq) {
+        setUpdatingAppId(null)
+      }
     }
   }
 
