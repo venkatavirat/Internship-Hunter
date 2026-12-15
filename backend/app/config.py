@@ -33,10 +33,13 @@ class Settings(BaseSettings):
     app_access_password: str = ""
 
     # AI provider selection. Gemini direct is the verified free path.
-    # LiteLLM remains optional and is only used when explicitly enabled.
-    ai_provider_mode: Literal["gemini", "litellm", "auto"] = "gemini"
+    # NVIDIA direct is an additional/fallback provider. LiteLLM remains optional.
+    ai_provider_mode: Literal["gemini", "nvidia", "litellm", "auto"] = "gemini"
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_fallback_models: str = "gemini-3.1-flash-lite-preview,gemini-3.1-flash-lite"
+    nvidia_model: str = "meta/llama-3.1-8b-instruct"
+    nvidia_fallback_models: str = "mistralai/mistral-7b-instruct-v0.3"
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     ai_timeout_seconds: float = 20.0
     ai_max_retries: int = 2
     ai_retry_delay_seconds: float = 1.0
@@ -50,8 +53,9 @@ class Settings(BaseSettings):
     litellm_model: str = "internship-hunter"
     litellm_master_key: str = ""
 
-    # Direct Gemini fallback/primary. Key is read from env, never exposed.
+    # Direct provider keys. Read from env only; never exposed to frontend/logs.
     gemini_api_key: str = ""
+    nvidia_api_key: str = ""
 
     # CORS for local frontend dev and configured production origins.
     frontend_origin: str = "http://localhost:5173"

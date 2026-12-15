@@ -26,7 +26,7 @@ class AITransientError(AIServiceError):
 def _redact(text: str, settings: Settings) -> str:
     """Redact configured secrets from any text before it can be logged or returned."""
     clean = str(text)
-    for secret in (settings.gemini_api_key, settings.litellm_master_key):
+    for secret in (settings.gemini_api_key, settings.litellm_master_key, settings.nvidia_api_key):
         if secret:
             clean = clean.replace(secret, "[REDACTED]")
     # Remove anything that looks like a key from raw provider text.
@@ -244,6 +244,64 @@ async def _call_gemini_provider(
     raise last_error or AIServiceError("No Gemini models configured")
 
 
+async def _call_nvidia_once(messages: list[dict[str, str]], model: str) -> tuple[str, str]:
+    settings = get_settings()
+    if not settings.nvidia_api_key:
+        raise AIServiceError("NVIDIA_API_KEY is not configured")
+    url = settings.nvidia_base_url.rstrip("/") + "/chat/completions"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {settings.nvidia_api_key}",
+    }
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.2,
+        "response_format": {"type": "json_object"},
+    }
+    async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+        if resp.status_code >= 400:
+            raise _safe_http_error(resp.status_code, resp, settings, f"NVIDIA ({model})")
+        try:
+            data = resp.json()
+        except Exception as exc:
+            raise AITransientError("NVIDIA returned non-JSON response") from exc
+    try:
+        content = data["choices"][0]["message"]["content"] or ""
+    except Exception as exc:
+        raise AITransientError("NVIDIA response missing message content") from exc
+    return content, f"nvidia/{model}(direct)"
+
+
+async def _call_nvidia_provider(
+    messages: list[dict[str, str]],
+    *,
+    deadline: float | None = None,
+) -> tuple[dict[str, Any], str]:
+    settings = get_settings()
+    models = [settings.nvidia_model]
+    models.extend(m.strip() for m in settings.nvidia_fallback_models.split(",") if m.strip())
+    models = list(dict.fromkeys(models))
+    last_error: AIServiceError | None = None
+    for model in models:
+        if _budget_exhausted(deadline):
+            raise AIServiceError("NVIDIA request budget exceeded")
+        try:
+            content, model_used = await _with_retries(
+                partial(_call_nvidia_once, messages, model),
+                attempts=settings.ai_max_retries,
+                delay_seconds=settings.ai_retry_delay_seconds,
+                label=f"NVIDIA {model}",
+                deadline=deadline,
+            )
+            return _extract_json(content), model_used
+        except AIServiceError as exc:
+            last_error = exc
+            logger.warning("NVIDIA model %s unavailable (%s), trying next model", model, type(exc).__name__)
+    raise last_error or AIServiceError("No NVIDIA models configured")
+
+
 async def chat_json(system: str, user: str) -> tuple[dict[str, Any], str]:
     """Call configured AI providers and return a parsed JSON object plus model_used."""
     settings = get_settings()
@@ -254,10 +312,20 @@ async def chat_json(system: str, user: str) -> tuple[dict[str, Any], str]:
     budget_seconds = getattr(settings, "ai_total_budget_seconds", 50.0)
     deadline = asyncio.get_running_loop().time() + budget_seconds
     gemini = partial(_call_gemini_provider, deadline=deadline)
+    nvidia = partial(_call_nvidia_provider, deadline=deadline)
     litellm = partial(_call_litellm_provider, deadline=deadline)
 
     providers: list[tuple[str, Callable[[list[dict[str, str]]], Awaitable[tuple[dict[str, Any], str]]]]] = []
     if settings.ai_provider_mode == "gemini":
+        if settings.gemini_api_key:
+            providers.append(("gemini", gemini))
+        if settings.nvidia_api_key:
+            providers.append(("nvidia", nvidia))
+        if settings.litellm_enabled:
+            providers.append(("litellm", litellm))
+    elif settings.ai_provider_mode == "nvidia":
+        if settings.nvidia_api_key:
+            providers.append(("nvidia", nvidia))
         if settings.gemini_api_key:
             providers.append(("gemini", gemini))
         if settings.litellm_enabled:
@@ -267,16 +335,19 @@ async def chat_json(system: str, user: str) -> tuple[dict[str, Any], str]:
             providers.append(("litellm", litellm))
         if settings.gemini_api_key:
             providers.append(("gemini", gemini))
-    else:  # auto: use configured providers in a sensible order.
+        if settings.nvidia_api_key:
+            providers.append(("nvidia", nvidia))
+    else:  # auto
         if settings.gemini_api_key:
             providers.append(("gemini", gemini))
+        if settings.nvidia_api_key:
+            providers.append(("nvidia", nvidia))
         if settings.litellm_enabled:
             providers.append(("litellm", litellm))
 
     if not providers:
         raise AIServiceError(
-            "AI is not configured. Set GEMINI_API_KEY for the free Gemini path, "
-            "or enable LITELLM_ENABLED with a running proxy."
+            "AI is not configured. Set GEMINI_API_KEY or NVIDIA_API_KEY, or enable a LiteLLM proxy."
         )
 
     failures: list[str] = []

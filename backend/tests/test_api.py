@@ -345,11 +345,13 @@ def test_redaction_removes_keys():
     settings = SimpleNamespace(
         gemini_api_key="fake-gemini-secret-1234567890",
         litellm_master_key="fake-master-secret-1234567890",
+        nvidia_api_key="fake-nvidia-secret-1234567890",
     )
-    raw = "key=fake-gemini-secret-1234567890 another=fake-master-secret-1234567890 provider-token-abcdefghijklmnop"
+    raw = "key=fake-gemini-secret-1234567890 another=fake-master-secret-1234567890 nvidia=fake-nvidia-secret-1234567890 provider-token-abcdefghijklmnop"
     clean = ai_service._redact(raw, settings)
     assert "fake-gemini-secret" not in clean
     assert "fake-master-secret" not in clean
+    assert "fake-nvidia-secret" not in clean
     assert "[REDACTED]" in clean
 
 
@@ -360,12 +362,16 @@ def test_chat_json_reports_missing_provider(monkeypatch):
         lambda: SimpleNamespace(
             ai_provider_mode="gemini",
             gemini_api_key="",
+            nvidia_api_key="",
             litellm_enabled=False,
             litellm_base_url="http://127.0.0.1:4000",
             litellm_model="internship-hunter",
             litellm_master_key="",
             gemini_model="gemini-3.5-flash-lite",
             gemini_fallback_models="",
+            nvidia_model="meta/llama-3.1-8b-instruct",
+            nvidia_fallback_models="",
+            nvidia_base_url="https://integrate.api.nvidia.com/v1",
             ai_timeout_seconds=1,
             ai_max_retries=1,
             ai_retry_delay_seconds=0,
