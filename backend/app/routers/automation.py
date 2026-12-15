@@ -1,4 +1,4 @@
-﻿from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header
 from fastapi.responses import Response
 from fastapi.security import HTTPBasicCredentials
 from sqlalchemy.orm import Session
