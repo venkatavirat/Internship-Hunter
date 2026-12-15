@@ -2,7 +2,7 @@ import { ArrowsClockwise, ListChecks, Trash } from '@phosphor-icons/react'
 import { EmptyState, ErrorMsg, PanelHeader } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
-const STATUSES = ['saved', 'applied', 'interview', 'offer', 'rejected']
+const STATUSES = ['saved', 'queued', 'manual_review', 'applied', 'interview', 'offer', 'rejected', 'failed']
 
 export default function TrackerPanel({ state }) {
   const {

@@ -205,3 +205,16 @@ E2E OK
 - Frontend: lint and production build passed.
 - Browser E2E: full workflow passed with real job APIs and real Gemini analysis/resume responses, including tracker note persistence after a tab round-trip and no severe browser console errors.
 - Live API verification is in progress after the database URL normalization fix.
+
+
+## 2026-12-15 ? Automation, PDF, workflow, tests
+- Added persistent job/automation data model and automation API (status/settings/run/pause/resume/stop).
+- Added safe discovery/evaluation pipeline with dedupe, preference filters, manual-review queue, daily cap and emergency stop.
+- Added automation dashboard and tracker status support.
+- Added tailored resume PDF endpoint and frontend download button.
+- Added optional GitHub Actions scheduled discovery trigger (requires repository secrets).
+- Added local mock application website and Playwright script (no real applications).
+- Backend tests: 21 passed. Frontend lint/build: passed.
+- Browser E2E Selenium workflow: not passing yet; port mismatch was observed in prior attempt.
+- Mock Playwright execution: not verified (Playwright browser install not checked here).
+- Changes are staged and ready for commit.

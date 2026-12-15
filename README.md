@@ -71,6 +71,16 @@ npm run build
 
 See `PROJECT.md` for architecture, environment variable reference, API endpoints, limitations, and the latest verification results. See `PROGRESS.md` for the dated development and verification log.
 
+## Automation (safe/free mode)
+
+- The dashboard includes an **Automation** panel for safe discovery/evaluation settings, pause/resume/emergency stop, and manual run.
+- `POST /api/automation/run` discovers jobs from Remotive/Arbeitnow, deduplicates, evaluates fit with configured AI (Gemini/NVIDIA), and queues eligible items for **manual review**. It does **not** submit real applications automatically.
+- Optional scheduled trigger: `.github/workflows/scheduled-discovery.yml` can call the deployed app when `APP_URL` and `AUTOMATION_SECRET` GitHub secrets are set.
+- Local mock browser automation (no real applications):
+  1. `python -m uvicorn scripts.mock_apply_site:app --port 8765`
+  2. `python scripts/run_mock_automation.py` (requires Playwright + browser installed locally)
+- Limitations: no CAPTCHA/OTP bypass, no login bypass, no real external auto-submission in cloud mode. Real submissions require a permitted, verified local flow and human review.
+
 ## Vercel deployment
 
 `vercel.json` configures Vercel Services with a Vite `web` service and a FastAPI `api` service. Top-level rewrites send `/api` and `/api/*` to the API service and all other paths to the frontend service so BrowserRouter routes such as `/app`, `/privacy`, and `/terms` load correctly. `VITE_API_BASE=/api` (the default) keeps frontend calls same-origin.

@@ -1,0 +1,24 @@
+﻿name: Scheduled Discovery (optional)
+
+on:
+  schedule:
+    - cron: '30 3 * * *' # daily UTC; adjust as needed
+  workflow_dispatch:
+
+jobs:
+  run-discovery:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger automation run
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          AUTOMATION_SECRET: ${{ secrets.AUTOMATION_SECRET }}
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$AUTOMATION_SECRET" ]; then
+            echo "Missing APP_URL or AUTOMATION_SECRET repository secrets; skipping."
+            exit 0
+          fi
+          curl -fsS -X POST "$APP_URL/api/automation/run" \
+            -H "Content-Type: application/json" \
+            -H "X-Automation-Secret: $AUTOMATION_SECRET" \
+            -d '{"query":"software engineering intern","limit":10}'

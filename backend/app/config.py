@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # set both values for any public deployment.
     app_access_user: str = ""
     app_access_password: str = ""
+    # Optional secret for scheduled automation calls (e.g. GitHub Actions).
+    automation_secret: str = ""
 
     # AI provider selection. Gemini direct is the verified free path.
     # NVIDIA direct is an additional/fallback provider. LiteLLM remains optional.

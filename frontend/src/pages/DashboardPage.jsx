@@ -1,14 +1,6 @@
-import { useState } from 'react'
+﻿import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  ArrowLeft,
-  FileText,
-  ListChecks,
-  MagnifyingGlass,
-  ShieldCheck,
-  Target,
-  UserCircle,
-} from '@phosphor-icons/react'
+import { ArrowLeft, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, Target, UserCircle } from '@phosphor-icons/react'
 import AuthModal from '../components/AuthModal.jsx'
 import Brand from '../components/Brand.jsx'
 import { ErrorMsg } from '../components/Ui.jsx'
@@ -18,12 +10,14 @@ import DiscoverPanel from './dashboard/DiscoverPanel.jsx'
 import ProfilePanel from './dashboard/ProfilePanel.jsx'
 import ResumePanel from './dashboard/ResumePanel.jsx'
 import TrackerPanel from './dashboard/TrackerPanel.jsx'
+import AutomationPanel from './dashboard/AutomationPanel.jsx'
 
 const TABS = [
   { id: 'discover', label: 'Discover', icon: MagnifyingGlass },
   { id: 'analyze', label: 'Analyze Match', icon: Target },
   { id: 'resume', label: 'Resume Assist', icon: FileText },
   { id: 'tracker', label: 'Tracker', icon: ListChecks },
+  { id: 'automation', label: 'Automation', icon: Robot },
   { id: 'profile', label: 'Profile', icon: UserCircle },
 ]
 
@@ -63,13 +57,7 @@ export default function DashboardPage() {
                 const Icon = item.icon
                 const active = tab === item.id
                 return (
-                  <button
-                    key={item.id}
-                    className={`tab ${active ? 'active' : ''}`}
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => setTab(item.id)}
-                  >
+                  <button key={item.id} className={`tab ${active ? 'active' : ''}`} type="button" aria-current={active ? 'page' : undefined} onClick={() => setTab(item.id)}>
                     <Icon size={20} aria-hidden="true" />
                     {item.label}
                   </button>
@@ -83,13 +71,12 @@ export default function DashboardPage() {
           </aside>
 
           <main className="dashboard-main" id="main-content">
-            {state.healthError && (
-              <ErrorMsg error={`Could not reach the backend API. Details: ${state.healthError}`} />
-            )}
+            {state.healthError && <ErrorMsg error={`Could not reach the backend API. Details: ${state.healthError}`} />}
             {tab === 'discover' && <DiscoverPanel state={state} />}
             {tab === 'analyze' && <AnalyzePanel state={state} />}
             {tab === 'resume' && <ResumePanel state={state} />}
             {tab === 'tracker' && <TrackerPanel state={state} />}
+            {tab === 'automation' && <AutomationPanel state={state} />}
             {tab === 'profile' && <ProfilePanel state={state} />}
           </main>
         </div>
@@ -104,15 +91,7 @@ export default function DashboardPage() {
       </div>
 
       {state.authRequired && (
-        <AuthModal
-          authUser={state.authUser}
-          setAuthUser={state.setAuthUser}
-          authPass={state.authPass}
-          setAuthPass={state.setAuthPass}
-          authError={state.authError}
-          authLoading={state.authLoading}
-          onSubmitAuth={state.onSubmitAuth}
-        />
+        <AuthModal authUser={state.authUser} setAuthUser={state.setAuthUser} authPass={state.authPass} setAuthPass={state.setAuthPass} authError={state.authError} authLoading={state.authLoading} onSubmitAuth={state.onSubmitAuth} />
       )}
     </>
   )

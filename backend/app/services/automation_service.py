@@ -1,0 +1,266 @@
+﻿import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from ..models.db_models import Application, AutomationLog, AutomationRun, AutomationSettings, JobListing, Profile, utcnow
+from .analysis_service import analyze_job
+from .job_service import search_jobs_detailed
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def job_dedupe_key(source: str, title: str, company: str, url: str) -> str:
+    if url:
+        return f"url::{_norm(url)}"
+    return f"{_norm(source)}::{_norm(title)}::{_norm(company)}"
+
+
+def _safe_json(data: object) -> str:
+    try:
+        return json.dumps(data, ensure_ascii=False)
+    except Exception:
+        return "{}"
+
+
+def get_or_create_settings(db: Session) -> AutomationSettings:
+    settings = db.get(AutomationSettings, 1)
+    if not settings:
+        settings = AutomationSettings(id=1)
+        db.add(settings)
+        db.commit()
+        db.refresh(settings)
+    return settings
+
+
+def get_or_create_profile(db: Session) -> Profile:
+    profile = db.query(Profile).order_by(Profile.id.asc()).first()
+    if not profile:
+        profile = Profile()
+        db.add(profile)
+        db.commit()
+        db.refresh(profile)
+    return profile
+
+
+def log_event(db: Session, *, run_id: int | None, level: str, event: str, message: str, job_key: str = "") -> None:
+    db.add(AutomationLog(run_id=run_id, level=level, event=event, message=message[:4000], job_key=job_key[:300]))
+    db.commit()
+
+
+def _contains_any(haystack: str, csv: str) -> bool:
+    items = [_norm(x) for x in (csv or "").split(",") if _norm(x)]
+    return any(item in haystack for item in items)
+
+
+def _passes_preferences(job: JobListing, settings: AutomationSettings) -> tuple[bool, str]:
+    hay = _norm(" ".join([job.title, job.company, job.location, job.description, job.tags]))
+    if settings.allowed_locations and not _contains_any(hay, settings.allowed_locations):
+        return False, "Location not in allowed locations"
+    if settings.allowed_roles and not _contains_any(hay, settings.allowed_roles):
+        return False, "Role not in allowed roles"
+    if settings.excluded_companies and _contains_any(_norm(job.company), settings.excluded_companies):
+        return False, "Company is excluded"
+    return True, ""
+
+
+@dataclass
+class RunStats:
+    discovered: int = 0
+    evaluated: int = 0
+    queued: int = 0
+    submitted: int = 0
+    failed: int = 0
+
+
+async def run_discovery_and_automation(db: Session, *, query: str, limit: int, kind: str = "manual") -> AutomationRun:
+    settings = get_or_create_settings(db)
+    profile = get_or_create_profile(db)
+    run = AutomationRun(kind=kind, status="running")
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+    stats = RunStats()
+
+    try:
+        if settings.emergency_stop:
+            run.status = "stopped"
+            run.message = "Emergency stop is enabled."
+            run.finished_at = utcnow()
+            db.add(run)
+            db.commit()
+            db.refresh(run)
+            log_event(db, run_id=run.id, level="warning", event="stopped", message=run.message)
+            return run
+
+        results, warnings = await search_jobs_detailed(query, limit=limit)
+        stats.discovered = len(results)
+        for warning in warnings:
+            log_event(db, run_id=run.id, level="warning", event="source_warning", message=warning)
+
+        for job in results:
+            dedupe = job_dedupe_key(job.source, job.title, job.company, job.url)
+            existing = db.query(JobListing).filter(JobListing.dedupe_key == dedupe).first()
+            if existing:
+                listing = existing
+            else:
+                listing = JobListing(
+                    dedupe_key=dedupe,
+                    external_id=job.id,
+                    source=job.source,
+                    title=job.title,
+                    company=job.company,
+                    location=job.location,
+                    url=job.url,
+                    description=job.description,
+                    tags=",".join(job.tags[:20]),
+                    posted_at=job.posted_at,
+                    job_type=job.job_type,
+                )
+                db.add(listing)
+                db.commit()
+                db.refresh(listing)
+
+            ok, reason = _passes_preferences(listing, settings)
+            if not ok:
+                listing.status = "ineligible"
+                listing.eligibility = reason
+                db.add(listing)
+                db.commit()
+                log_event(db, run_id=run.id, level="info", event="skipped_preference", message=reason, job_key=listing.dedupe_key)
+                continue
+
+            # Skip already-applied duplicates.
+            existing_app = db.query(Application).filter(Application.url == listing.url, Application.url != "", Application.status.in_(["applied"])).first()
+            if existing_app:
+                listing.status = "applied"
+                listing.eligibility = "Duplicate prevented: already applied"
+                db.add(listing)
+                db.commit()
+                continue
+
+            # AI evaluation only for promising/new listings.
+            if listing.match_score is None or not listing.evaluation_json:
+                try:
+                    analysis = await analyze_job(
+                        job_description=f"Title: {listing.title}\nCompany: {listing.company}\nLocation: {listing.location}\n\n{listing.description}",
+                        resume_text=profile.resume_text,
+                        skills=profile.skills,
+                        interests=profile.interests,
+                    )
+                    stats.evaluated += 1
+                    listing.match_score = analysis.suitability.score
+                    listing.evaluation_json = _safe_json(analysis.model_dump())
+                    verdict = (analysis.suitability.verdict or "").lower()
+                    gaps = " ".join(analysis.suitability.gaps).lower()
+                    if listing.match_score < settings.min_match_score:
+                        listing.status = "ineligible"
+                        listing.eligibility = f"Below min match score ({settings.min_match_score})"
+                    elif any(word in gaps for word in ["not eligible", "work authorization", "graduation", "visa required"]):
+                        listing.status = "manual_review"
+                        listing.eligibility = "Potential eligibility/authorization concern; manual review required"
+                    elif "weak" in verdict:
+                        listing.status = "ineligible"
+                        listing.eligibility = "Weak match"
+                    else:
+                        listing.status = "eligible"
+                        listing.eligibility = "Eligible by configured score/profile rules"
+                    db.add(listing)
+                    db.commit()
+                except Exception as exc:
+                    stats.failed += 1
+                    listing.status = "manual_review"
+                    listing.eligibility = "AI evaluation unavailable"
+                    db.add(listing)
+                    db.commit()
+                    log_event(db, run_id=run.id, level="warning", event="ai_eval_failed", message=f"AI evaluation failed: {type(exc).__name__}", job_key=listing.dedupe_key)
+                    continue
+
+            # Queue eligible listings when automation is enabled.
+            if settings.enabled and not settings.paused and listing.status == "eligible":
+                # daily limit based on applications created as applied/submitted today
+                today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                applied_today = db.query(func.count(Application.id)).filter(Application.created_at >= today_start, Application.status.in_(["applied", "queued", "manual_review"])).scalar() or 0
+                if applied_today >= settings.daily_limit:
+                    log_event(db, run_id=run.id, level="warning", event="daily_limit", message="Daily application limit reached; leaving remaining jobs eligible.")
+                    break
+
+                existing_tracker = db.query(Application).filter(Application.url == listing.url, Application.url != "").first()
+                if not existing_tracker:
+                    note = "Queued by automation. Real submission requires a permitted form workflow; mock mode records no external submission."
+                    db.add(Application(
+                        job_id=listing.external_id,
+                        source=listing.source,
+                        title=listing.title,
+                        company=listing.company,
+                        location=listing.location,
+                        url=listing.url,
+                        status="queued" if settings.mode == "manual_review_only" else "manual_review",
+                        notes=note,
+                        job_description=listing.description,
+                        match_score=listing.match_score,
+                    ))
+                    listing.status = "queued"
+                    stats.queued += 1
+                    db.add(listing)
+                    db.commit()
+                    log_event(db, run_id=run.id, level="info", event="queued", message="Application queued for review/submission workflow.", job_key=listing.dedupe_key)
+
+        run.status = "completed"
+        run.discovered = stats.discovered
+        run.evaluated = stats.evaluated
+        run.queued = stats.queued
+        run.submitted = stats.submitted
+        run.failed = stats.failed
+        run.message = "Discovery/evaluation run completed."
+        run.finished_at = utcnow()
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        log_event(db, run_id=run.id, level="info", event="completed", message=run.message)
+        return run
+    except Exception as exc:
+        run.status = "failed"
+        run.discovered = stats.discovered
+        run.evaluated = stats.evaluated
+        run.queued = stats.queued
+        run.submitted = stats.submitted
+        run.failed = stats.failed + 1
+        run.message = f"Run failed: {type(exc).__name__}"
+        run.finished_at = utcnow()
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        log_event(db, run_id=run.id, level="error", event="failed", message=run.message)
+        return run
+
+
+def build_status(db: Session) -> dict:
+    settings = get_or_create_settings(db)
+    last_run = db.query(AutomationRun).order_by(AutomationRun.id.desc()).first()
+    counts = {
+        "saved": db.query(func.count(Application.id)).filter(Application.status == "saved").scalar() or 0,
+        "queued": db.query(func.count(Application.id)).filter(Application.status == "queued").scalar() or 0,
+        "manual_review": db.query(func.count(Application.id)).filter(Application.status == "manual_review").scalar() or 0,
+        "applied": db.query(func.count(Application.id)).filter(Application.status == "applied").scalar() or 0,
+        "failed": db.query(func.count(Application.id)).filter(Application.status == "failed").scalar() or 0,
+    }
+    queue_size = db.query(func.count(JobListing.id)).filter(JobListing.status.in_(["eligible", "queued"])).scalar() or 0
+    recent_logs = db.query(AutomationLog).order_by(AutomationLog.id.desc()).limit(20).all()
+    worker_note = (
+        "Cloud-safe discovery/evaluation runs are available. Browser auto-submit is limited to local/mock flows and "
+        "requires explicit human-permitted targets; no real external applications were submitted by this build."
+    )
+    return {
+        "settings": settings,
+        "last_run": last_run,
+        "counts": counts,
+        "queue_size": queue_size,
+        "recent_logs": recent_logs,
+        "worker_note": worker_note,
+    }

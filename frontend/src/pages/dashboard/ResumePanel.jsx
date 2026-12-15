@@ -15,6 +15,7 @@ export default function ResumePanel({ state }) {
     resumeMsg,
     onResumeAssist,
     onResumeUpload,
+    onDownloadTailoredPdf,
   } = state
 
   return (
@@ -79,6 +80,14 @@ export default function ResumePanel({ state }) {
               disabled={resumeLoading || resumeJd.trim().length < 20 || resumeText.trim().length < 20}
             >
               {resumeLoading ? 'Generating...' : 'Get suggestions'}
+            </button>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={onDownloadTailoredPdf}
+              disabled={resumeLoading || resumeJd.trim().length < 20 || resumeText.trim().length < 20}
+            >
+              Download tailored PDF
             </button>
           </div>
         </form>

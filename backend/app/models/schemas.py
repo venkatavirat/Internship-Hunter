@@ -1,5 +1,5 @@
-from datetime import datetime
-from typing import Literal
+﻿from datetime import datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -106,7 +106,7 @@ class ResumeAssistResponse(BaseModel):
     warning: str = ""
 
 
-ApplicationStatus = Literal["saved", "applied", "interview", "offer", "rejected"]
+ApplicationStatus = Literal["saved", "applied", "interview", "offer", "rejected", "queued", "failed", "manual_review"]
 
 
 class ApplicationIn(BaseModel):
@@ -134,3 +134,69 @@ class ApplicationOut(ApplicationIn):
     updated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+class AutomationSettingsIn(BaseModel):
+    enabled: bool = False
+    paused: bool = False
+    emergency_stop: bool = False
+    daily_limit: int = Field(default=5, ge=1, le=50)
+    min_match_score: int = Field(default=70, ge=0, le=100)
+    allowed_locations: str = Field(default="", max_length=2000)
+    allowed_roles: str = Field(default="", max_length=2000)
+    excluded_companies: str = Field(default="", max_length=2000)
+    mode: Literal["mock", "manual_review_only"] = "mock"
+
+
+class AutomationSettingsOut(AutomationSettingsIn):
+    id: int
+    updated_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class AutomationLogOut(BaseModel):
+    id: int
+    run_id: int | None = None
+    level: str
+    event: str
+    message: str
+    job_key: str = ""
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class AutomationRunOut(BaseModel):
+    id: int
+    kind: str
+    status: str
+    discovered: int
+    evaluated: int
+    queued: int
+    submitted: int
+    failed: int
+    message: str = ""
+    created_at: datetime | None = None
+    finished_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class AutomationStatusOut(BaseModel):
+    settings: AutomationSettingsOut
+    last_run: AutomationRunOut | None = None
+    counts: dict[str, int] = Field(default_factory=dict)
+    queue_size: int = 0
+    recent_logs: list[AutomationLogOut] = Field(default_factory=list)
+    worker_note: str = ""
+
+
+class AutomationRunRequest(BaseModel):
+    query: str = Field(default="software engineering intern", min_length=1, max_length=100)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class AutomationRunResult(BaseModel):
+    run: AutomationRunOut
+    status: AutomationStatusOut

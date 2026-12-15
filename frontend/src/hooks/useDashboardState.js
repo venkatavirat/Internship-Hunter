@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, AuthRequiredError, clearApiCredentials, setApiCredentials } from '../api.js'
 
 const emptyProfile = {
@@ -21,6 +21,18 @@ function profileToForm(profile) {
     interests: profile.interests || '',
     resume_text: profile.resume_text || '',
   }
+}
+
+const defaultAutomationSettings = {
+  enabled: false,
+  paused: false,
+  emergency_stop: false,
+  daily_limit: 5,
+  min_match_score: 70,
+  allowed_locations: '',
+  allowed_roles: '',
+  excluded_companies: '',
+  mode: 'manual_review_only',
 }
 
 export function useDashboardState(setTab) {
@@ -68,6 +80,13 @@ export function useDashboardState(setTab) {
   const [updatingAppId, setUpdatingAppId] = useState(null)
   const [pendingDeleteId, setPendingDeleteId] = useState(null)
 
+  const [automation, setAutomation] = useState(null)
+  const [automationSettings, setAutomationSettings] = useState(defaultAutomationSettings)
+  const [automationLoading, setAutomationLoading] = useState(false)
+  const [automationSaving, setAutomationSaving] = useState(false)
+  const [automationErr, setAutomationErr] = useState('')
+  const [automationMsg, setAutomationMsg] = useState('')
+
   const handleApiError = useCallback((error, setError, epoch) => {
     if (epoch !== undefined && epoch !== authEpochRef.current) return
     const needsAuth = error instanceof AuthRequiredError
@@ -80,6 +99,36 @@ export function useDashboardState(setTab) {
     }
     if (setError) setError(error.message)
   }, [])
+
+  const loadAutomation = useCallback(async () => {
+    const epoch = authEpochRef.current
+    setAutomationLoading(true)
+    setAutomationErr('')
+    try {
+      const data = await api.automationStatus()
+      if (epoch !== authEpochRef.current) return false
+      setAutomation(data)
+      if (data?.settings) {
+        setAutomationSettings({
+          enabled: !!data.settings.enabled,
+          paused: !!data.settings.paused,
+          emergency_stop: !!data.settings.emergency_stop,
+          daily_limit: data.settings.daily_limit ?? 5,
+          min_match_score: data.settings.min_match_score ?? 70,
+          allowed_locations: data.settings.allowed_locations || '',
+          allowed_roles: data.settings.allowed_roles || '',
+          excluded_companies: data.settings.excluded_companies || '',
+          mode: data.settings.mode || 'manual_review_only',
+        })
+      }
+      return true
+    } catch (error) {
+      handleApiError(error, setAutomationErr, epoch)
+      return false
+    } finally {
+      if (epoch === authEpochRef.current) setAutomationLoading(false)
+    }
+  }, [handleApiError])
 
   const loadProfile = useCallback(async () => {
     const epoch = authEpochRef.current
@@ -100,8 +149,6 @@ export function useDashboardState(setTab) {
 
   const loadApps = useCallback(async (options = {}) => {
     const epoch = authEpochRef.current
-    // Background refreshes must not replace the table with a skeleton and
-    // remount inputs while a user is editing a row.
     const silent = Boolean(options?.silent)
     if (!silent) setAppsLoading(true)
     setAppsErr('')
@@ -121,7 +168,8 @@ export function useDashboardState(setTab) {
     api.health().then(setHealth).catch((error) => setHealthError(error.message))
     loadProfile()
     loadApps()
-  }, [loadProfile, loadApps])
+    loadAutomation()
+  }, [loadProfile, loadApps, loadAutomation])
 
   async function onSubmitAuth(event) {
     event.preventDefault()
@@ -135,8 +183,9 @@ export function useDashboardState(setTab) {
     authEpochRef.current += 1
     const profileOk = await loadProfile()
     const appsOk = await loadApps()
+    const autoOk = await loadAutomation()
     setAuthLoading(false)
-    if (profileOk && appsOk) {
+    if (profileOk && appsOk && autoOk) {
       setAuthRequired(false)
       setAuthPass('')
       setAuthError('')
@@ -220,7 +269,6 @@ export function useDashboardState(setTab) {
       setTab('tracker')
     } catch (error) {
       handleApiError(error, setAppsErr)
-      // Stay on Discover so the user can retry or inspect the error.
     } finally {
       setSavingJobId(null)
     }
@@ -314,6 +362,25 @@ export function useDashboardState(setTab) {
     }
   }
 
+  async function onDownloadTailoredPdf() {
+    if (resumeJd.trim().length < 20 || resumeText.trim().length < 20) {
+      setResumeErr('Provide a job description and resume text of at least 20 characters each.')
+      return
+    }
+    setResumeErr('')
+    setResumeMsg('')
+    try {
+      await api.downloadTailoredPdf({
+        job_description: resumeJd,
+        resume_text: resumeText,
+        target_role: resumeTargetRole,
+      })
+      setResumeMsg('Tailored resume PDF downloaded. Review it before using.')
+    } catch (error) {
+      handleApiError(error, setResumeErr)
+    }
+  }
+
   const updateSeq = useRef({})
 
   async function updateApp(id, patch) {
@@ -321,9 +388,6 @@ export function useDashboardState(setTab) {
     updateSeq.current[id] = seq
     setUpdatingAppId(id)
     setAppsErr('')
-    // Optimistic local update. Merge back only fields that were patched so a
-    // slower/stale PATCH response (e.g. status) cannot overwrite a newer local
-    // edit (e.g. notes) when updates overlap.
     setApps((previous) => previous.map((item) => (item.id === id ? { ...item, ...patch } : item)))
     try {
       const updated = await api.updateApplication(id, patch)
@@ -341,7 +405,6 @@ export function useDashboardState(setTab) {
     } catch (error) {
       if (updateSeq.current[id] === seq) {
         handleApiError(error, setAppsErr)
-        // Restore server state without hiding the table or remounting inputs.
         await loadApps({ silent: true })
       }
     } finally {
@@ -365,6 +428,55 @@ export function useDashboardState(setTab) {
     }
   }
 
+  async function onSaveAutomationSettings(event) {
+    event?.preventDefault()
+    setAutomationSaving(true)
+    setAutomationErr('')
+    setAutomationMsg('')
+    try {
+      const saved = await api.updateAutomationSettings(automationSettings)
+      setAutomation((prev) => ({ ...(prev || {}), settings: saved }))
+      setAutomationMsg('Automation settings saved.')
+      await loadAutomation()
+    } catch (error) {
+      handleApiError(error, setAutomationErr)
+    } finally {
+      setAutomationSaving(false)
+    }
+  }
+
+  async function onRunAutomation() {
+    setAutomationSaving(true)
+    setAutomationErr('')
+    setAutomationMsg('')
+    try {
+      const result = await api.runAutomation({ query, limit: 10 })
+      setAutomation(result.status)
+      setAutomationMsg(`Run completed: discovered ${result.run.discovered}, evaluated ${result.run.evaluated}, queued ${result.run.queued}.`)
+      await loadApps({ silent: true })
+    } catch (error) {
+      handleApiError(error, setAutomationErr)
+    } finally {
+      setAutomationSaving(false)
+    }
+  }
+
+  async function onPauseAutomation() {
+    setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
+    try { const s = await api.pauseAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationMsg('Automation paused.'); }
+    catch (e) { handleApiError(e, setAutomationErr) } finally { setAutomationSaving(false) }
+  }
+  async function onResumeAutomation() {
+    setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
+    try { const s = await api.resumeAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationMsg('Automation resumed.'); }
+    catch (e) { handleApiError(e, setAutomationErr) } finally { setAutomationSaving(false) }
+  }
+  async function onStopAutomation() {
+    setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
+    try { const s = await api.stopAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationMsg('Emergency stop activated.'); }
+    catch (e) { handleApiError(e, setAutomationErr) } finally { setAutomationSaving(false) }
+  }
+
   const aiStatus = useMemo(() => {
     if (healthError) return { label: 'Backend not reachable', cls: 'bad' }
     if (!health) return { label: 'Checking backend', cls: 'warn' }
@@ -373,68 +485,16 @@ export function useDashboardState(setTab) {
   }, [health, healthError])
 
   return {
-    health,
-    healthError,
-    aiStatus,
-    authRequired,
-    authUser,
-    setAuthUser,
-    authPass,
-    setAuthPass,
-    authError,
-    authLoading,
-    onSubmitAuth,
-    profile,
-    setProfile,
-    profileMsg,
-    profileErr,
-    profileSaving,
-    onSaveProfile,
-    query,
-    setQuery,
-    jobs,
-    jobsLoading,
-    jobsErr,
-    jobWarnings,
-    jobsSearched,
-    savingJobId,
-    onSearch,
-    prepareJobAnalysis,
-    saveJob,
-    jdText,
-    setJdText,
-    analyzeResume,
-    setAnalyzeResume,
-    analyzeSkills,
-    setAnalyzeSkills,
-    analyzeInterests,
-    setAnalyzeInterests,
-    analysis,
-    analyzeLoading,
-    analyzeErr,
-    onAnalyze,
-    saveAnalysisToTracker,
-    resumeTargetRole,
-    setResumeTargetRole,
-    resumeJd,
-    setResumeJd,
-    resumeText,
-    setResumeText,
-    resumeResult,
-    resumeLoading,
-    resumeErr,
-    resumeMsg,
-    onResumeAssist,
-    onResumeUpload,
-    apps,
-    setApps,
-    appsLoading,
-    appsErr,
-    updatingAppId,
-    loadApps,
-    updateApp,
-    deleteApp,
-    pendingDeleteId,
-    setPendingDeleteId,
+    health, healthError, aiStatus,
+    authRequired, authUser, setAuthUser, authPass, setAuthPass, authError, authLoading, onSubmitAuth,
+    profile, setProfile, profileMsg, profileErr, profileSaving, onSaveProfile,
+    query, setQuery, jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, savingJobId, onSearch, prepareJobAnalysis, saveJob,
+    jdText, setJdText, analyzeResume, setAnalyzeResume, analyzeSkills, setAnalyzeSkills, analyzeInterests, setAnalyzeInterests,
+    analysis, analyzeLoading, analyzeErr, onAnalyze, saveAnalysisToTracker,
+    resumeTargetRole, setResumeTargetRole, resumeJd, setResumeJd, resumeText, setResumeText,
+    resumeResult, resumeLoading, resumeErr, resumeMsg, onResumeAssist, onResumeUpload, onDownloadTailoredPdf,
+    apps, setApps, appsLoading, appsErr, updatingAppId, loadApps, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
+    automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationErr, automationMsg,
+    loadAutomation, onSaveAutomationSettings, onRunAutomation, onPauseAutomation, onResumeAutomation, onStopAutomation,
   }
 }

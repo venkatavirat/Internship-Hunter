@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth import require_app_auth
 from .config import get_settings
 from .db import init_db
-from .routers import analyze, applications, health, jobs, profile, resume
+from .routers import analyze, applications, automation, health, jobs, profile, resume
 
 logging.basicConfig(level=logging.INFO)
 # httpx logs full request URLs at INFO; keep provider URLs/outbound traffic out of logs.
@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
     app.include_router(analyze.router, prefix="/api", tags=["analyze"], dependencies=protected)
     app.include_router(resume.router, prefix="/api", tags=["resume"], dependencies=protected)
     app.include_router(applications.router, prefix="/api", tags=["applications"], dependencies=protected)
+    app.include_router(automation.router, prefix="/api", tags=["automation"])
 
     return app
 

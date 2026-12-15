@@ -400,3 +400,74 @@ if os.getenv("RUN_LIVE_AI_TESTS") == "1":
         assert data.get("status") == "ok"
         assert data.get("source") == "gemini"
         assert "gemini" in model.lower()
+
+
+def test_automation_status_and_settings():
+    response = client.get('/api/automation/status')
+    assert response.status_code == 200
+    body = response.json()
+    assert 'settings' in body
+    assert 'counts' in body
+
+    payload = body['settings']
+    payload['enabled'] = True
+    payload['daily_limit'] = 3
+    payload['min_match_score'] = 55
+    payload['mode'] = 'manual_review_only'
+    response = client.put('/api/automation/settings', json=payload)
+    assert response.status_code == 200
+    saved = response.json()
+    assert saved['enabled'] is True
+    assert saved['daily_limit'] == 3
+    assert saved['min_match_score'] == 55
+
+
+def test_automation_run_queues_manual_review(monkeypatch):
+    async def fake_search(_query: str, limit: int = 20):
+        return ([
+            SimpleNamespace(
+                id='job1',
+                source='remotive',
+                title='Software Intern',
+                company='Acme',
+                location='Remote',
+                url='https://example.com/job1',
+                description='Python internship role',
+                tags=['python'],
+                posted_at='',
+                job_type='internship',
+            )
+        ], [])
+
+    class FakeAnalysis:
+        def model_dump(self):
+            return {'suitability': {'score': 90, 'verdict': 'strong match', 'gaps': []}}
+        class suitability:
+            score = 90
+            verdict = 'strong match'
+            gaps = []
+
+    async def fake_analyze(**kwargs):
+        # return object with attributes used by service
+        from types import SimpleNamespace
+        return SimpleNamespace(suitability=SimpleNamespace(score=90, verdict='strong match', gaps=[]), model_dump=lambda: {'suitability': {'score': 90}})
+
+    monkeypatch.setattr('app.services.automation_service.search_jobs_detailed', fake_search)
+    monkeypatch.setattr('app.services.automation_service.analyze_job', fake_analyze)
+
+    # enable automation
+    status = client.get('/api/automation/status').json()
+    settings = status['settings']
+    settings['enabled'] = True
+    settings['min_match_score'] = 0
+    settings['mode'] = 'manual_review_only'
+    client.put('/api/automation/settings', json=settings)
+
+    response = client.post('/api/automation/run', json={'query': 'intern', 'limit': 5})
+    assert response.status_code == 200
+    body = response.json()
+    assert body['run']['status'] == 'completed'
+    assert body['run']['discovered'] == 1
+
+    apps = client.get('/api/applications').json()
+    assert any(a['url'] == 'https://example.com/job1' for a in apps)

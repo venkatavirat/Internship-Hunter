@@ -1,4 +1,4 @@
-import hmac
+﻿import hmac
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -30,3 +30,10 @@ def require_app_auth(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
         )
+
+
+def auth_or_automation_secret(x_automation_secret: str | None, credentials: HTTPBasicCredentials | None) -> None:
+    settings = get_settings()
+    if settings.automation_secret and x_automation_secret and hmac.compare_digest(x_automation_secret, settings.automation_secret):
+        return
+    require_app_auth(credentials)
