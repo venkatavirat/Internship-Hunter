@@ -16,7 +16,14 @@ def _normalize_db_url(url: str) -> str:
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
     if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url[len("postgresql://") :]
+        url = "postgresql+psycopg://" + url[len("postgresql://") :]
+        # Supabase Marketplace URLs include a vendor-only `supa` query marker.
+        # psycopg treats unknown query keys as libpq connection options and
+        # rejects it, so keep only driver-compatible parameters such as sslmode.
+        parsed = make_url(url)
+        query = {key: value for key, value in parsed.query.items() if key not in {"supa", "pgbouncer"}}
+        if query != parsed.query:
+            url = parsed.set(query=query).render_as_string(hide_password=False)
     return url
 
 

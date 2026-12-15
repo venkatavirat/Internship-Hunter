@@ -190,11 +190,18 @@ E2E OK
 - Linked the repo to the existing `internship-hunter` Vercel project and changed its Root Directory from `frontend` to the repository root so root-level `vercel.json` Services apply.
 - Provisioned a free Supabase Postgres resource under the account’s existing Marketplace installation without reading or printing credentials.
 - Added backend support for injected `POSTGRES_URL`, explicit `init_db.py` schema bootstrap, non-secret production env vars, and kept all secrets backend-only.
-- A Services build was triggered from commit `ad7560f`; it built both services but failed on the dependency conflict described above. A corrected build is pending after the requirements fix.
-- `GEMINI_API_KEY` is still not configured in Vercel; production AI requires a key the user approves for production.
+- A Services build was triggered from commit `ad7560f`; it built both services but failed on the dependency conflict described above. The corrected build from commit `0ca5959` reached `READY`.
+- With the user’s approval, the existing gitignored local Gemini key was added to Vercel as a backend-only secret for all environments. The value was streamed from `.env` and was never printed, committed, or exposed in frontend code.
+- A final production redeploy was created so the Gemini secret was injected into the runtime.
+
+### Live startup fix
+
+- The first live `/api/health` call reached the FastAPI service but returned `FUNCTION_INVOCATION_FAILED`. Runtime errors showed SQLAlchemy/psycopg rejecting the Supabase Marketplace URL’s vendor-only `supa` query option.
+- `_normalize_db_url()` now removes known vendor-only query markers (`supa`, `pgbouncer`) while preserving driver-compatible options such as `sslmode`. A regression test covers this normalization.
 
 ### Verification
 
-- Backend: 18 tests passed.
+- Backend: 19 tests passed after the live startup fix.
 - Frontend: lint and production build passed.
 - Browser E2E: full workflow passed with real job APIs and real Gemini analysis/resume responses, including tracker note persistence after a tab round-trip and no severe browser console errors.
+- Live API verification is in progress after the database URL normalization fix.

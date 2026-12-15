@@ -9,8 +9,9 @@ os.environ["DATABASE_URL"] = "sqlite:///./test_internship_hunter.db"
 Path("./test_internship_hunter.db").unlink(missing_ok=True)
 
 from fastapi.testclient import TestClient
+from sqlalchemy import make_url
 
-from app.db import _configured_database_url, configure_engine, init_db
+from app.db import _configured_database_url, _normalize_db_url, configure_engine, init_db
 from app.main import app
 from app.models.schemas import AnalyzeResponse, ResumeAssistResponse
 from app.services import ai_service, job_service
@@ -31,6 +32,16 @@ def test_database_url_prefers_explicit_value_then_pooled_postgres():
 
     settings.model_fields_set = {"database_url"}
     assert _configured_database_url(settings) == "sqlite:///fallback.db"
+
+
+def test_database_url_drops_vendor_only_query_markers():
+    normalized = _normalize_db_url(
+        "postgresql://user:pass@host.example/db?sslmode=require&supa=base-pooler.x"
+    )
+    parsed = make_url(normalized)
+    assert parsed.get_backend_name() == "postgresql"
+    assert parsed.get_driver_name() == "psycopg"
+    assert parsed.query == {"sslmode": "require"}
 
 
 def test_health():
