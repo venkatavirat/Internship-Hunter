@@ -239,7 +239,7 @@ E2E OK
 ### Status and limitations
 
 - Commits `5f96ee3`, `e76929a`, `0e600bf`, and the prepared-statement fix were pushed to `origin/main`.
-- Latest verified deployment: `internship-hunter-bf63z0m6r-vvenkatavirat-1131s-projects.vercel.app`, aliased to `https://internship-hunter-jet.vercel.app`, state `READY`.
+- Latest production alias: `https://internship-hunter-jet.vercel.app`; the verified deployment was `READY` with `vercel_authentication` protection.
 - No real external application was submitted. No CAPTCHA/OTP/login/anti-bot control was bypassed.
 - No free cloud browser worker is claimed; GitHub Actions scheduling has not been observed running and remains dependent on repository secrets.
 - Gemini is the verified working AI provider. NVIDIA is wired but unusable with the currently configured key/models. LiteLLM remains optional and unverified.

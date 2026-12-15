@@ -241,7 +241,7 @@ A production startup failure caused by psycopg3 `DuplicatePreparedStatement` on 
 
 Top-level rewrites send `/api` and `/api/(.*)` to `api` and all other paths to `web`. The Vercel project root is the repository root. A free Supabase Postgres resource is connected and injects `POSTGRES_URL`. `DB_AUTO_CREATE=true` creates missing tables idempotently.
 
-Latest verified production deployment: `internship-hunter-bf63z0m6r-vvenkatavirat-1131s-projects.vercel.app`, aliased to `https://internship-hunter-jet.vercel.app`, state `READY`.
+The latest production deployment is aliased to `https://internship-hunter-jet.vercel.app`; it was verified in state `READY` with `vercel_authentication` protection.
 
 Optional GitHub Actions scheduled discovery: `.github/workflows/scheduled-discovery.yml` calls `/api/automation/run` when repository secrets `APP_URL` and `AUTOMATION_SECRET` are configured. No scheduled cloud browser worker is claimed.
 
