@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import base64
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ Path("./test_internship_hunter.db").unlink(missing_ok=True)
 from fastapi.testclient import TestClient
 from sqlalchemy import make_url
 
+import app.db as db_module
 from app.db import _configured_database_url, _normalize_db_url, configure_engine, init_db
 from app.main import app
 from app.models.schemas import AnalyzeResponse, ResumeAssistResponse
@@ -42,6 +43,20 @@ def test_database_url_drops_vendor_only_query_markers():
     assert parsed.get_backend_name() == "postgresql"
     assert parsed.get_driver_name() == "psycopg"
     assert parsed.query == {"sslmode": "require"}
+
+
+def test_postgres_engine_disables_prepared_statements(monkeypatch):
+    captured = {}
+
+    def fake_create_engine(url, **kwargs):
+        captured["url"] = url
+        captured["kwargs"] = kwargs
+        return object()
+
+    monkeypatch.setattr(db_module, "create_engine", fake_create_engine)
+    db_module._make_engine("postgresql://user:pass@host.example/db")
+    assert captured["kwargs"]["connect_args"] == {"prepare_threshold": None}
+    assert captured["kwargs"]["pool_pre_ping"] is True
 
 
 def test_health():

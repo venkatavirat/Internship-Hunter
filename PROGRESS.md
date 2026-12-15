@@ -207,14 +207,39 @@ E2E OK
 - Live API verification is in progress after the database URL normalization fix.
 
 
-## 2026-12-15 ? Automation, PDF, workflow, tests
-- Added persistent job/automation data model and automation API (status/settings/run/pause/resume/stop).
-- Added safe discovery/evaluation pipeline with dedupe, preference filters, manual-review queue, daily cap and emergency stop.
-- Added automation dashboard and tracker status support.
-- Added tailored resume PDF endpoint and frontend download button.
-- Added optional GitHub Actions scheduled discovery trigger (requires repository secrets).
-- Added local mock application website and Playwright script (no real applications).
-- Backend tests: 21 passed. Frontend lint/build: passed.
-- Browser E2E Selenium workflow: not passing yet; port mismatch was observed in prior attempt.
-- Mock Playwright execution: not verified (Playwright browser install not checked here).
-- Changes are staged and ready for commit.
+## 2026-12-15 — Automation, PDF, deployment, and final verification
+
+### Implemented
+
+- Added persistent job/automation tables and API routes: status, settings, run, pause, resume, and stop.
+- Added a safe discovery → dedupe → AI evaluation → manual-review pipeline with preference filters, daily cap, and emergency stop.
+- Added the dashboard Automation panel and tracker statuses for manual-review/failed items.
+- Added a tailored resume PDF endpoint backed by local `fpdf2` generation and a frontend download button.
+- Added an optional GitHub Actions scheduled discovery trigger that requires repository secrets `APP_URL` and `AUTOMATION_SECRET`.
+- Added a local mock application site and Playwright script; no real employer application is submitted.
+
+### Fixes
+
+- Fixed the automation test fixture shape (`SimpleNamespace` instead of raw dicts) so the discovered jobs match the service contract.
+- Removed accidental UTF-8 BOMs from `requirements.txt`, `.env.example`, and new source files after a Vercel build parse failure.
+- Hardened PDF generation against long text and non-latin-1 characters after a production `500`; the endpoint now returns `200 application/pdf`.
+- Fixed production startup failures caused by psycopg3 `DuplicatePreparedStatement` on the pooled Supabase connection by disabling server-side prepared statements in `backend/app/db.py`; added a regression test.
+
+### Verification evidence
+
+- Backend: `python -m pytest -q` → **22 passed**.
+- Frontend: `npm run lint` clean; `npm run build` succeeded.
+- Selenium E2E with backend on `:8000` and frontend on `:5173`:
+  `PASS app loads`, `PASS profile save + reload persists`, `PASS job discovery returns 20 listings`, `PASS listing opens in analysis tab`, `PASS analysis shows score=35, strengths, gaps, recommendations`, `PASS job saved to tracker`, `PASS tracker status and notes update`, `PASS resume upload extracts text`, `PASS resume assistance returns truthful suggestions`, `PASS no severe browser console errors`, `E2E OK`.
+- Mock Playwright: `RESULT: Application submitted`.
+- Production via `vercel curl`: health OK (`gemini_direct`, `auto`), real job search, real Gemini analyze/resume responses, tailored PDF `200 application/pdf` with `%PDF` header, profile save/load, application create → PATCH → GET → DELETE persistence, automation settings/run/pause/resume/stop, and SPA deep links `/`, `/app`, `/privacy`, `/terms` all `200`.
+- Real NVIDIA provider path: production was temporarily set to `AI_PROVIDER_MODE=nvidia`; runtime logs confirmed real NVIDIA model attempts failed with the configured key and Gemini fallback succeeded. The setting was restored to `auto` and redeployed.
+- Deployment protection metadata still reports `vercel_authentication`.
+
+### Status and limitations
+
+- Commits `5f96ee3`, `e76929a`, `0e600bf`, and the prepared-statement fix were pushed to `origin/main`.
+- Latest verified deployment: `internship-hunter-bf63z0m6r-vvenkatavirat-1131s-projects.vercel.app`, aliased to `https://internship-hunter-jet.vercel.app`, state `READY`.
+- No real external application was submitted. No CAPTCHA/OTP/login/anti-bot control was bypassed.
+- No free cloud browser worker is claimed; GitHub Actions scheduling has not been observed running and remains dependent on repository secrets.
+- Gemini is the verified working AI provider. NVIDIA is wired but unusable with the currently configured key/models. LiteLLM remains optional and unverified.

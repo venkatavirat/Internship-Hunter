@@ -51,11 +51,14 @@ def _make_engine(url: str | None = None):
             pass
         return create_engine(db_url, connect_args=connect_args, future=True)
 
-    # Serverless Postgres connections survive cold starts and idle reconnects better
-    # with pre-ping and a small per-instance pool.
+    # Pooled Postgres services (including Supabase's transaction pooler) do not
+    # reliably support psycopg3 server-side prepared statements across reused
+    # connections. Disable them so warm serverless instances cannot reuse a
+    # prepared statement name that the pooler has already discarded or reused.
     return create_engine(
         db_url,
         future=True,
+        connect_args={"prepare_threshold": None},
         pool_pre_ping=True,
         pool_recycle=1800,
         pool_size=1,

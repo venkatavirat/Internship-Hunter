@@ -2,109 +2,123 @@
 
 ## Goal
 
-A free, local-first web app that helps a student discover internships, analyze job descriptions, score suitability, identify skill gaps, get truthful resume suggestions, and track applications.
+A free-tier, private-by-deployment web app that helps a student discover internships, analyze job descriptions, score suitability, identify skill gaps, get truthful resume/cover-letter suggestions, generate a tailored PDF, and track applications safely.
 
-## Current state (documentation updated 2026-12-14)
+## Current state (verified 2026-12-15)
 
-The app is implemented end to end. It is not a scaffold.
+The app is implemented, pushed, and deployed to Vercel.
 
-- Backend: FastAPI + SQLAlchemy + SQLite for local development; optional managed Postgres via `DATABASE_URL` for deployments.
-- Frontend: React + Vite with BrowserRouter and planned routes `/` (public landing), `/app` (protected dashboard), `/privacy`, `/terms`, and a custom 404.
-- Vercel Services configuration: `vercel.json` defines `web` (Vite) and `api` (FastAPI) services with top-level `/api` rewrites to the API service and a catch-all rewrite to the web service. Public ingress requires these top-level rewrites targeting services.
-- AI: direct free Gemini path by default; optional local LiteLLM proxy.
-- Data sources: free public job APIs Remotive and Arbeitnow.
-- Persistence: local SQLite file by default (`data/internship_hunter.db`). Vercel filesystem is ephemeral, so production must use durable Postgres.
-- Previously verified: 17 backend tests, opt-in live Gemini test, frontend lint/build, real API smoke, and browser E2E. This documentation update did not rerun them; see the historical section below for the recorded results.
-- No deployment has been performed or authorized. Vercel-ready configuration is present, but deployment is pending user authorization.
+- Production URL: `https://internship-hunter-jet.vercel.app`
+- Vercel deployment protection: `vercel_authentication` (SSO) is enabled; protected checks use `vercel curl`.
+- Backend: FastAPI + SQLAlchemy. Local development uses SQLite; production uses the connected free Supabase Postgres resource via injected `POSTGRES_URL`.
+- Frontend: React + Vite with BrowserRouter routes `/`, `/app`, `/privacy`, `/terms`, and a custom 404.
+- Vercel Services: `web` (Vite) and `api` (FastAPI) in one project with top-level `/api` rewrites and a web-service SPA rewrite.
+- AI: Gemini direct is the verified working provider. NVIDIA direct is wired as an additional/fallback provider; the configured NVIDIA key was rejected in live testing, but the provider request path was verified and Gemini fallback succeeded. LiteLLM remains optional and unverified.
+- Job data: free public Remotive and Arbeitnow APIs.
+- Automation: safe discovery → dedupe → AI evaluation → manual-review queue. No real external application submission is performed by the cloud worker.
+- Verification: 22 backend tests passed; frontend lint/build passed; Selenium E2E passed; local mock Playwright application passed; production API, persistence, PDF, automation, and SPA deep links verified.
 
 ## Architecture
 
 ```text
 Browser (React + Vite, BrowserRouter)
         |
-        | /api (Vite dev proxy, VITE_API_BASE, or Vercel top-level rewrite)
+        | /api (Vite dev proxy or Vercel Services rewrite)
         v
 FastAPI backend
-   |        |          |
-   |        |          +-- httpx --> Gemini free API (keys stay backend-only)
-   |        |                     or optional local LiteLLM proxy
-   |        +-------------- httpx --> Remotive / Arbeitnow public job APIs
-   +----------------------- SQLAlchemy --> SQLite locally / Postgres in deployments
+   |      |          +-- httpx --> Gemini direct (verified, backend-only key)
+   |      |                     or NVIDIA direct (wired; configured key rejected)
+   |      |                     or optional local LiteLLM proxy
+   |      +-------------- httpx --> Remotive / Arbeitnow public job APIs
+   +--------------------- SQLAlchemy --> SQLite locally / Supabase Postgres in production
 ```
 
 ### Backend layout
 
-- `backend/app/main.py` — module-level FastAPI `app`, CORS, router registration, optional Basic auth.
-- `backend/app/config.py` — environment-backed settings, including `DB_AUTO_CREATE` and `AI_TOTAL_BUDGET_SECONDS`.
+- `backend/app/main.py` — module-level FastAPI app, CORS, lifespan DB init, optional Basic auth, router registration.
+- `backend/app/config.py` — environment-backed settings, including AI provider modes and automation secret.
 - `backend/app/auth.py` — optional single-user Basic auth for public deployments.
-- `backend/app/db.py` — engine/session setup and schema init.
+- `backend/app/db.py` — engine/session setup, Supabase URL normalization, prepared statements disabled for pooled Postgres, schema init.
 - `backend/app/models/` — SQLAlchemy models and Pydantic request/response schemas.
-- `backend/app/routers/` — health, profile, jobs, analyze, resume, applications.
-- `backend/app/services/` — AI, job discovery, analysis, and resume assistance logic.
-- `backend/scripts/smoke_api.py` — real API smoke test with transport retries.
+- `backend/app/routers/` — health, profile, jobs, analyze, resume, applications, automation.
+- `backend/app/services/` — AI, job discovery, analysis, resume assistance, tailored PDF, automation pipeline.
+- `backend/scripts/init_db.py` — explicit schema bootstrap when `DB_AUTO_CREATE=false`.
 - `backend/tests/test_api.py` — isolated pytest suite using its own SQLite DB.
 
 ### Frontend layout
 
-- BrowserRouter routes: `/`, `/app`, `/privacy`, `/terms`, and custom 404.
-- `frontend/src/api.js` — API client with timeouts, 401 handling, and safe error messages; defaults to `/api`.
+- BrowserRouter routes: `/`, `/app`, `/privacy`, `/terms`, custom 404.
+- `frontend/src/api.js` — API client with timeouts, 401 handling, Basic credentials, safe error messages, and PDF download.
+- `frontend/src/pages/dashboard/AutomationPanel.jsx` — safe automation controls and status.
 - `frontend/vite.config.js` — dev proxy `/api` to `http://127.0.0.1:8000`.
-- `frontend/src/styles.css` — responsive layout and sign-in modal styling.
 
 ## Features
 
-1. **Discover** — searches Remotive and Arbeitnow through the backend, normalizes and deduplicates results, supports empty/error/loading states, and lets the user send a listing to analysis or save it to the tracker.
-2. **Analyze Match** — extracts role, seniority, skills, responsibilities, keywords, and a 0–100 suitability score with strengths, gaps, recommendations, and structured skill-gap items.
-3. **Resume Assist** — uploads TXT or locally parsed PDF text, then generates a tailored summary, suggested bullets, keywords, and formatting tips. The prompt explicitly forbids fabricated claims and the UI shows a caution.
-4. **Tracker** — saves jobs, updates status (`saved`, `applied`, `interview`, `offer`, `rejected`), edits notes and match score, and deletes entries. Changes persist in SQLite locally.
-5. **Profile** — saves name, email, location, education, skills, interests, and resume text; values reload after refresh and prefill analysis/resume forms.
+1. **Discover** — searches Remotive and Arbeitnow through the backend, normalizes/deduplicates results, shows warnings on upstream outages, and lets the user analyze or save a listing.
+2. **Analyze Match** — extracts role, seniority, skills, responsibilities, keywords, and a 0–100 suitability score with strengths, gaps, recommendations, and structured skill gaps.
+3. **Resume Assist** — uploads TXT or locally parsed PDF text and generates a tailored summary, suggested bullets, keywords, formatting tips, and a truthfulness caution.
+4. **Tailored PDF** — generates a local PDF from candidate-provided information and AI-suggested, non-fabricated bullets.
+5. **Tracker** — saves jobs and updates status (`saved`, `applied`, `interview`, `offer`, `rejected`, `manual_review`, `failed`), notes, and match score. Changes persist in SQLite locally and Postgres in production.
+6. **Profile** — saves name, email, location, education, skills, interests, and resume text; values reload after refresh and prefill other forms.
+7. **Automation** — discovers and evaluates jobs, applies preference filters, deduplicates by job key, enforces a daily cap and emergency stop, and queues eligible jobs for manual review. Pause/resume/stop controls and run logs are available in the dashboard.
 
 ## API endpoints
 
-All data and AI endpoints are protected by optional Basic auth when `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD` are set. `GET /api/health` stays public. Both auth values must be set for public deployments.
+Data and AI endpoints are protected by Vercel SSO deployment protection on the production `*.vercel.app` URL. Optional single-user Basic auth is available via `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD`; `GET /api/health` stays public when Basic auth is used.
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | Status, environment, and non-secret AI mode information |
-| `GET` | `/api/profile` | Load the local profile |
-| `PUT` | `/api/profile` | Save the local profile |
+| `GET` | `/api/settings` | Non-secret AI/provider configuration summary |
+| `GET` / `PUT` | `/api/profile` | Load/save the local profile |
 | `GET` | `/api/jobs/search?q=&limit=` | Search free public job sources; `limit` is 1–50 |
 | `POST` | `/api/analyze` | Job description analysis and suitability scoring |
 | `POST` | `/api/resume/assist` | Truthful resume tailoring suggestions |
 | `POST` | `/api/resume/extract` | Multipart TXT/PDF upload, max 5 MB, local parsing only |
+| `POST` | `/api/resume/tailored-pdf` | Generate a tailored PDF from provided profile and suggestions |
 | `GET` | `/api/applications` | List tracked applications |
 | `GET` | `/api/applications/{id}` | Get one application |
 | `POST` | `/api/applications` | Create an application |
 | `PATCH` | `/api/applications/{id}` | Update status, notes, or match score |
 | `DELETE` | `/api/applications/{id}` | Delete an application |
+| `GET` | `/api/automation/status` | Settings, last run, counts, queue size, logs, safety note |
+| `PUT` | `/api/automation/settings` | Update safe automation settings |
+| `POST` | `/api/automation/run` | Run discovery/evaluation and queue manual-review items |
+| `POST` | `/api/automation/pause` | Pause automation |
+| `POST` | `/api/automation/resume` | Resume automation |
+| `POST` | `/api/automation/stop` | Emergency stop |
 
-Response formats are validated by Pydantic response models. Inputs are length-bounded and status/match-score values are validated. AI failures are returned as safe `503` responses; raw provider bodies and keys are never returned.
+Response formats are validated by Pydantic models. Inputs are length-bounded; AI failures return safe `503` responses; raw provider bodies and keys are never returned.
 
 ## AI provider status
 
-Previously verified with live calls using only the configured free tier. Values are model availability observations, not secrets.
+Observations only; no secret values are recorded.
 
-| Model | Result | Decision |
+| Provider/model | Result | Decision |
 |---|---|---|
-| `gemini/gemini-3.5-flash-lite` | Success, structured JSON | Primary |
-| `gemini/gemini-3.1-flash-lite-preview` | Success, structured JSON | Fallback |
-| `gemini/gemini-3.1-flash-lite` | Success, structured JSON | Fallback |
-| `gemini/gemini-3.8-flash` | Timeout/unstable | Not used |
-| `gemini/gemini-flash-latest` | 503 high demand at test time | Not used |
-| NVIDIA NIM candidates | 403/404/410 for this key/account | Not used |
+| `gemini-3.5-flash-lite` | Live structured JSON success (analyze, resume, E2E, production) | Primary |
+| `gemini-3.1-flash-lite-preview` | Live structured JSON success | Fallback |
+| `gemini-3.1-flash-lite` | Live structured JSON success | Fallback |
+| `gemini-3.8-flash` | Timeout/unstable in earlier tests | Not used |
+| `gemini-flash-latest` | 503 high demand in earlier tests | Not used |
+| NVIDIA `meta/llama-3.1-8b-instruct` | Real request attempted in production; model unavailable with configured key | Fallback only; config retained |
+| NVIDIA `mistralai/mistral-7b-instruct-v0.3` | Real request attempted in production; model unavailable with configured key | Fallback only; config retained |
+| Optional LiteLLM proxy | Implemented over OpenAI-compatible HTTP | Unverified locally |
 
-The backend uses direct Gemini by default (`AI_PROVIDER_MODE=gemini`). It sends the key in a request header, applies a timeout, retries transient failures with backoff, and tries the configured fallback models before returning a safe error. `AI_TOTAL_BUDGET_SECONDS` (default `50`) bounds the total retry/fallback time so AI work stays within a serverless function duration. `AI_PROVIDER_MODE=litellm` or `auto` can use a local LiteLLM proxy when explicitly enabled. No paid API is required.
+Production was temporarily switched to `AI_PROVIDER_MODE=nvidia` to verify the provider path. Runtime logs confirmed real NVIDIA attempts and fallback to Gemini; the setting was restored to `auto` and redeployed. `/api/health` now reports `ai_mode: gemini_direct`, `ai_provider_mode: auto`.
 
-## Security
+Keys are sent in request headers, never URLs. Timeouts, retries, model fallbacks, provider fallbacks, and a total wall-clock budget bound every request. No paid API is required.
 
-- Provider keys are read only by the backend from environment/`.env`; `.env` is gitignored and never printed.
-- `.env.example` and `frontend/.env.example` contain variable names and safe placeholders only, with blank secret values.
-- The frontend never receives provider keys. `/api/health` reports only whether AI is configured and which mode is active.
-- Logs suppress `httpx` request URLs and sanitize key-like strings before logging provider errors.
-- CORS origins are configurable with `FRONTEND_ORIGINS`; include the deployed Vercel origin even though same-origin `/api` is the default.
-- Optional Basic auth protects profile, resume, analysis, job search, and tracker endpoints for public deployments. Set both `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD`.
+## Security and privacy
+
+- Provider keys are backend-only Vercel environment variables and/or gitignored `.env`; keys are never committed, exposed to the frontend, or printed in logs/reports.
+- `.env.example` files contain variable names and blank placeholders only.
+- `/api/health` reports only non-secret mode fields. Provider errors are sanitized and key-like strings are redacted before logging/returning.
+- CORS origins are configurable with `FRONTEND_ORIGINS`; the deployed Vercel origin is included.
+- Vercel SSO deployment protection remains enabled. Use `vercel curl` for protected checks.
+- Optional Basic auth protects data routes; credentials are held in browser memory and must be re-entered after refresh.
 - Resume files are parsed locally with `pdfplumber`; no external parsing service is used.
-- A historical secret-pattern scan over source/docs (excluding `.env`, lockfiles, binaries, and build output) was clean; it was not rerun by this documentation update.
+- Browser automation targets only a local mock site in tests. No CAPTCHA, OTP, login, anti-bot, or access control is bypassed, and no real external application is submitted.
 
 ## Setup and run
 
@@ -130,7 +144,7 @@ cd backend
 python run.py
 ```
 
-The backend listens on `http://127.0.0.1:8000`. `GET /api/health` should return `{"status":"ok",...}`.
+The backend listens on `http://127.0.0.1:8000`; `GET /api/health` should return `{"status":"ok",...}`.
 
 ### Frontend
 
@@ -140,73 +154,49 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api` to the backend. No frontend env file is needed. `VITE_API_BASE` is only consumed at build time and defaults to `/api`, which is correct for Vercel Services; set it to a full backend origin only if the API is hosted separately.
+Open `http://localhost:5173`. Vite proxies `/api` to the backend. No frontend env file is needed.
 
 ### Configuration
 
-Copy `.env.example` to `.env` and fill in the values you need. Key variables:
+Copy `.env.example` to `.env` and fill in only the values you need. Key backend variables:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `APP_ENV` | `development` | Reported by `/api/health` |
-| `DATABASE_URL` | `sqlite:///<repo>/data/internship_hunter.db` | Local SQLite DSN; on Vercel use a `postgres://` or `postgresql://` DSN from the environment |
-| `DB_AUTO_CREATE` | `true` | Controls startup `create_all`; use `false` with managed Postgres and explicit schema management |
-| `AI_PROVIDER_MODE` | `gemini` | `gemini`, `litellm`, or `auto` |
-| `GEMINI_API_KEY` | empty | Free Gemini key, backend-only |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Primary free model |
-| `GEMINI_FALLBACK_MODELS` | two verified free flash-lite models | Comma-separated fallbacks |
-| `AI_TIMEOUT_SECONDS` | `45` | Per-provider request timeout |
+| `DATABASE_URL` | local SQLite DSN | Explicit DSN; wins over `POSTGRES_URL` |
+| `POSTGRES_URL` | empty | Marketplace-injected pooled Postgres URL used when `DATABASE_URL` is unset |
+| `DB_AUTO_CREATE` | `true` | Idempotent `create_all()`; disable only with separate schema management |
+| `AI_PROVIDER_MODE` | `auto` | `gemini`, `nvidia`, `litellm`, or `auto` |
+| `GEMINI_API_KEY` | empty | Backend-only Gemini key |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Primary model |
+| `GEMINI_FALLBACK_MODELS` | two verified flash-lite models | Comma-separated fallbacks |
+| `NVIDIA_API_KEY`, `NVIDIA_MODEL`, `NVIDIA_FALLBACK_MODELS`, `NVIDIA_BASE_URL` | empty/default | Optional NVIDIA direct provider |
+| `AI_TIMEOUT_SECONDS` | `20` | Per-provider request timeout |
 | `AI_MAX_RETRIES` | `2` | Retry count for transient failures |
-| `AI_RETRY_DELAY_SECONDS` | `1` | Initial exponential backoff delay |
-| `AI_TOTAL_BUDGET_SECONDS` | `50` | Total retry/fallback budget inside a serverless function |
+| `AI_TOTAL_BUDGET_SECONDS` | `25` | Total retry/fallback budget |
 | `LITELLM_ENABLED` | `false` | Enables optional proxy path |
-| `LITELLM_BASE_URL` | `http://127.0.0.1:4000` | OpenAI-compatible proxy base URL |
-| `LITELLM_MODEL` | `internship-hunter` | Proxy model name |
-| `LITELLM_MASTER_KEY` | empty | Optional proxy credential |
-| `FRONTEND_ORIGINS` | local dev origins | Comma-separated CORS allowlist; include the deployed Vercel origin |
-| `APP_ACCESS_USER` / `APP_ACCESS_PASSWORD` | empty | Optional locally, required together for public deployments |
-| `VITE_API_BASE` | `/api` | Frontend API base URL at build time; leave as `/api` on Vercel |
+| `APP_ACCESS_USER` / `APP_ACCESS_PASSWORD` | empty | Optional Basic auth; set both for public deployments |
+| `AUTOMATION_SECRET` | empty | Backend-only secret for scheduled `/api/automation/run` calls |
+| `FRONTEND_ORIGINS` | local dev origins | Comma-separated CORS allowlist |
+| `VITE_API_BASE` | `/api` | Frontend build-time API base; leave as `/api` on Vercel |
 
-## Tests and verification (historical, previously verified)
-
-Run from the repository root unless noted.
+## Tests and verification (2026-12-15)
 
 ```powershell
-# Backend unit/integration tests
 cd backend
-python -m pytest -q
-# 17 passed previously
-
-# Opt-in live Gemini JSON test
-$env:RUN_LIVE_AI_TESTS = '1'
-python -m pytest -q -k live_gemini
-# 1 passed, 16 deselected previously
-
-# Syntax check
+python -m pytest -q                 # 22 passed
 python -m compileall -q app tests
 
-# Frontend quality and production build
 cd ../frontend
-npm run lint
-npm run build
+npm run lint                        # clean
+npm run build                       # production build succeeded
 
-# Real HTTP smoke against a running backend (disposable DB recommended)
-cd ../backend
-python scripts\smoke_api.py
-# Passed earlier with ai_mode=gemini_direct, real jobs, real Gemini analysis and resume suggestions
+cd ..
+$env:E2E_BASE_URL='http://127.0.0.1:5173/app'
+python scripts/e2e_workflow.py      # E2E OK
 ```
 
-Recorded smoke output included real job results and:
-
-```text
-INFO ai_mode=gemini_direct
-INFO jobs=3
-INFO analysis_model=gemini/gemini-3.5-flash-lite(direct) score=90
-INFO resume_model=gemini/gemini-3.1-flash-lite-preview(direct)
-SMOKE OK
-```
-
-Browser E2E (Selenium/headless Chrome) was rerun after the tracker state fix and passed the full workflow with real job APIs and real Gemini responses:
+Recorded E2E output:
 
 ```text
 PASS app loads
@@ -222,43 +212,47 @@ PASS no severe browser console errors
 E2E OK
 ```
 
-Run it with a backend on `:8000`, frontend on `:5173`, and `E2E_USER`/`E2E_PASS` if auth is enabled:
+Local mock browser automation (no real applications):
 
 ```powershell
-python scripts\e2e_workflow.py
+python -m uvicorn scripts.mock_apply_site:app --host 127.0.0.1 --port 8765
+python scripts/run_mock_automation.py   # RESULT: Application submitted
 ```
 
-The E2E script now clears fields before filling them, so repeated runs do not append to persisted profile values. Notes are verified after a tab round-trip, which confirms the PATCH persisted rather than only checking local optimistic state.
+Production verification via `vercel curl`:
 
-## Vercel Services configuration and deployment state
+- `/api/health` → `status: ok`, `ai_configured: true`, `ai_mode: gemini_direct`, `ai_provider_mode: auto`.
+- `/api/jobs/search` → real public listings from Remotive/Arbeitnow.
+- `/api/analyze` and `/api/resume/assist` → real Gemini structured responses.
+- `/api/resume/tailored-pdf` → `200 application/pdf`; file starts with `%PDF`.
+- `/api/profile` save/load and application create → PATCH → GET → DELETE persistence verified.
+- Automation settings/run/pause/resume/stop verified; a manual run completed with `discovered/evaluated` counts and no submissions.
+- SPA deep links `/`, `/app`, `/privacy`, `/terms` → `200`.
+- Deployment protection metadata reports `vercel_authentication`.
 
-`vercel.json` uses Vercel Services and declares two services in one project:
+A production startup failure caused by psycopg3 `DuplicatePreparedStatement` on pooled Supabase connections was fixed by disabling server-side prepared statements in `backend/app/db.py`; a regression test covers the engine configuration.
 
-- `web`: root `frontend/`, framework `vite`, `npm ci`, `npm run build`, output `dist`, plus a service-level SPA rewrite to `/index.html` for BrowserRouter routes.
-- `api`: root `backend/`, framework `fastapi`, entrypoint `app.main:app`, `pip install -r requirements.txt`. `backend/.python-version` pins Python 3.12 for reproducible remote builds.
+## Vercel Services and deployment
 
-Top-level `rewrites` send `/api` and `/api/(.*)` to the `api` service and all other paths to the `web` service. The Vercel project root directory was changed from `frontend` to the repository root so this configuration is applied.
+`vercel.json` declares two services:
 
-A free Supabase Postgres resource was provisioned through the existing Marketplace installation and connected to the project. Backend settings consume the injected pooled `POSTGRES_URL` when an explicit `DATABASE_URL` is absent. `DB_AUTO_CREATE=true` remains enabled so `create_all()` creates missing tables idempotently; `backend/scripts/init_db.py` is available for explicit schema bootstrap.
+- `web`: root `frontend/`, Vite build, `dist` output, service-level SPA rewrite to `/index.html`.
+- `api`: root `backend/`, FastAPI `app.main:app`, Python 3.12.
 
-An initial Services build reached both services but failed because `litellm` conflicted with the pinned `pydantic-settings`/`pyyaml`. LiteLLM was moved to `backend/requirements-litellm.txt` because the app only talks to it over HTTP. A corrected build is pending after that fix.
+Top-level rewrites send `/api` and `/api/(.*)` to `api` and all other paths to `web`. The Vercel project root is the repository root. A free Supabase Postgres resource is connected and injects `POSTGRES_URL`. `DB_AUTO_CREATE=true` creates missing tables idempotently.
 
-Remaining deployment requirement:
+Latest verified production deployment: `internship-hunter-bf63z0m6r-vvenkatavirat-1131s-projects.vercel.app`, aliased to `https://internship-hunter-jet.vercel.app`, state `READY`.
 
-1. Set `GEMINI_API_KEY` as a backend-only Vercel environment variable using a key you approve for production. Never place it in frontend env or commit it.
-2. Confirm `FRONTEND_ORIGINS` includes the deployed origin; same-origin `/api` rewrites are already configured via `VITE_API_BASE=/api`.
-3. Set `APP_ACCESS_USER` and `APP_ACCESS_PASSWORD` if the public dashboard should require the optional single-user Basic auth.
-4. After the key is in place, verify `/api/health`, job search, Gemini analysis, resume assist, tracker persistence, profile persistence, and SPA deep links on the live deployment.
-
-Reference docs: https://vercel.com/docs/services , https://vercel.com/docs/services/config-reference , https://vercel.com/docs/services/routing .
+Optional GitHub Actions scheduled discovery: `.github/workflows/scheduled-discovery.yml` calls `/api/automation/run` when repository secrets `APP_URL` and `AUTOMATION_SECRET` are configured. No scheduled cloud browser worker is claimed.
 
 ## Limitations
 
-- Public job APIs can be unavailable or rate-limited. Warnings are now returned in `JobSearchResponse.warnings` and shown in Discover instead of looking like an empty result set.
-- Gemini free-tier quotas and model availability can change; the fallback chain, conservative timeout budget, and safe `503` errors handle this but cannot guarantee quota.
-- Basic auth is single-user and credentials are held in browser memory; refreshing the page requires signing in again when auth is enabled.
-- SQLite is appropriate for local/single-user use, not multi-tenant production or ephemeral Vercel filesystems.
-- AI output is advisory. The prompts discourage fabrication, but users must verify every claim before applying.
-- The LiteLLM proxy path is implemented but was not verified in this environment; direct Gemini is the verified path.
-- NVIDIA NIM is intentionally excluded because it was unusable with the available key.
-- Production AI is not functional until a real `GEMINI_API_KEY` is configured in Vercel.
+- Public job APIs can be unavailable or rate-limited; warnings are surfaced in Discover.
+- Gemini free-tier quotas and model availability can change; fallbacks and safe `503` errors handle this but cannot guarantee quota.
+- The configured NVIDIA key did not accept the configured models in live testing; NVIDIA remains wired but Gemini is the working provider.
+- Optional Basic auth is single-user and memory-only; refresh requires sign-in again.
+- SQLite is local/single-user only; production uses Supabase Postgres.
+- AI output is advisory. Verify every claim before applying.
+- The LiteLLM proxy path is implemented but not verified here.
+- Cloud automation never submits real applications; it only discovers, evaluates, and queues manual-review items. Real submissions require a permitted, human-reviewed local flow.
+- GitHub Actions scheduling requires repository secrets and has not been observed running; do not claim it is active until a scheduled run is verified.
