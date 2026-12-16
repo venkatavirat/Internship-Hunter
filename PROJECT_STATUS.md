@@ -5,7 +5,7 @@
 - **Feature 1 — Resume and candidate profile:** not accepted. The core profile/resume flows exist, but real PDF/browser upload and tailored download verification remain incomplete, and tailoring has not been proven to use only verified structured profile fields.
 - **Feature 2 — Job discovery and management:** locally verified. Prior local E2E evidence covers mocked sources; live upstream availability and live PostgreSQL migration are not verified here.
 - **Feature 3 — AI job matching and scoring:** complete and accepted; commit `557bedff8725d2cc8d78252492ea4738fb56a127` is confirmed on `origin/main`.
-- **Feature 4 — Application tracking:** partial existing tracker; next roadmap feature to implement after Feature 3 is accepted and pushed.
+- **Feature 4 — Application tracking:** complete and accepted; detail/status/notes edits, duplicate-URL protection, persistence, timestamps, and match-score synchronization passed local tests.
 
 Features 1–3 are not all accepted: Feature 1's documented acceptance gaps remain. No unsupported acceptance claim is made.
 
@@ -33,6 +33,26 @@ The Playwright workflows use deterministic mocked API responses. They cover indi
 - No real internship application was submitted; no CAPTCHA, OTP, authentication, or anti-bot protection was bypassed.
 - Live provider calls, live PostgreSQL migration, and production deployment remain unverified; the push itself is confirmed at the commit above.
 
-## Next roadmap feature
+## Feature 4 — Application tracking (accepted)
 
-**Feature 4 — Application tracking.** The original roadmap names this feature; existing tracker CRUD is only a partial foundation. After Feature 3 acceptance is confirmed, review tracker lifecycle/status transitions, notes, duplicate handling, and match-score integration; implement and test the remaining scope. Feature 4 must remain uncommitted and unpushed for review.
+Feature 4 is complete. It depends on candidate/profile data (Feature 1), persisted job listings (Feature 2), and optional match results (Feature 3).
+
+Implemented:
+
+- Discover saves matched jobs with their current score. Individual, refreshed, cached, AI-upgraded, and batch results synchronize existing records by source URL or `(source, external_id)`; the visible tracker is updated immediately.
+- Tracker supports editing role, company, location, posting URL, status, and notes. Edits persist, preserve `created_at`, and advance `updated_at`.
+- Re-saving an identical non-empty URL returns the existing record. Changing a posting URL to one already tracked returns HTTP 409.
+- Corrupt/incomplete match-cache records return an explicit HTTP 409 refresh instruction rather than a fabricated result.
+
+Verification:
+
+- Backend `python -m pytest -q`: **53 passed**.
+- Frontend `npm run -s lint`: **passed**; `npm run -s build`: **passed**.
+- Playwright `npm run -s test:e2e -- --reporter=line`: **4 passed** using deterministic mocked API responses. Coverage includes save/view, duplicate save, detail/status/notes updates, reload persistence, empty/error states, score synchronization, and Feature 1–3 browser regressions.
+- No live PostgreSQL, live AI/provider, or production verification was performed; no real application was submitted.
+
+No separate PRD specifying status history or follow-up fields was found; they were not invented. Feature 4 is **COMPLETE / ACCEPTED**.
+
+## Feature 5 roadmap status
+
+Available repository documents define the first four acceptance milestones but do not define Feature 5 requirements. `PROJECT.md` lists Profile and Automation as existing product areas but does not assign a next numbered feature or new scope; no relevant GitHub issue or pull request was found. Feature 5 implementation has not started, to avoid inventing or overlapping requirements. A roadmap/PRD specification is needed.

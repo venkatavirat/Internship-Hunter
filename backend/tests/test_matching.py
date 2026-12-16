@@ -1,11 +1,12 @@
 import asyncio
 
+import pytest
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db import Base, _ensure_match_result_schema
-from app.models.db_models import JobListing, MatchResult, Profile, ProfileExtra
+from app.models.db_models import Application, JobListing, MatchResult, Profile, ProfileExtra
 
 from app.services.matching_service import (
     ALGORITHM_VERSION,
@@ -237,6 +238,7 @@ def _cache_session():
     session.add(ProfileExtra(profile_id=1, projects="FastAPI project", experience="Python intern"))
     session.add(JobListing(
         source="test",
+        external_id="test-external-1",
         title="Python Intern",
         company="Acme",
         location="Bangalore",
@@ -281,6 +283,65 @@ def test_cache_hit_profile_invalidation_job_invalidation_and_force_refresh():
     job_invalidated = asyncio.run(match_job(session, job_id=job_id, force_refresh=False, use_ai=False))
     assert job_invalidated.cached is False
     assert job_invalidated.job_fingerprint != invalidated.job_fingerprint
+
+
+def test_matching_score_updates_the_existing_tracker_record_including_on_cache_hit():
+    from app.services.match_service import match_job
+
+    session = _cache_session()
+    job = session.query(JobListing).first()
+    application = Application(
+        job_id=job.external_id,
+        source=job.source,
+        title=job.title,
+        url=job.url,
+        status="saved",
+    )
+    external_id_application = Application(
+        job_id=job.external_id,
+        source=job.source,
+        title=job.title,
+        url="",
+        status="saved",
+    )
+    session.add_all([application, external_id_application])
+    session.commit()
+
+    first = asyncio.run(match_job(session, job_id=job.id, use_ai=False))
+    assert application.match_score == first.overall_score
+    assert external_id_application.match_score == first.overall_score
+
+    application.match_score = None
+    external_id_application.match_score = None
+    session.commit()
+    cached = asyncio.run(match_job(session, job_id=job.id, use_ai=False))
+    assert cached.cached is True
+    assert application.match_score == cached.overall_score
+    assert external_id_application.match_score == cached.overall_score
+
+
+def test_corrupt_match_cache_surfaces_refresh_error_instead_of_a_fabricated_result():
+    from app.services.match_service import match_job
+
+    session = _cache_session()
+    job = session.query(JobListing).first()
+    asyncio.run(match_job(session, job_id=job.id, use_ai=False))
+    cached_row = session.query(MatchResult).filter_by(job_id=job.id).one()
+    cached_row.result_json = "not-json"
+    session.commit()
+
+    with pytest.raises(RuntimeError, match="force a refresh"):
+        asyncio.run(match_job(session, job_id=job.id, use_ai=False))
+
+    from fastapi import HTTPException
+
+    from app.models.schemas import JobMatchRequest
+    from app.routers.jobs import jobs_match_one
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(jobs_match_one(job.id, JobMatchRequest(use_ai=False), session))
+    assert error.value.status_code == 409
+    assert "force a refresh" in error.value.detail
 
 
 def test_cache_upgrade_from_deterministic_to_ai_explanation(monkeypatch):

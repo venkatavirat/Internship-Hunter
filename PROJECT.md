@@ -58,7 +58,7 @@ FastAPI backend
 2. **Analyze Match** — extracts role, seniority, skills, responsibilities, keywords, and a 0–100 suitability score with strengths, gaps, recommendations, and structured skill gaps.
 3. **Resume Assist** — uploads TXT or locally parsed PDF text and generates a tailored summary, suggested bullets, keywords, formatting tips, and a truthfulness caution.
 4. **Tailored PDF** — generates a local PDF from candidate-provided information and AI-suggested, non-fabricated bullets.
-5. **Tracker** — saves jobs and updates status (`saved`, `applied`, `interview`, `offer`, `rejected`, `manual_review`, `failed`), notes, and match score. Changes persist in SQLite locally and Postgres in production.
+5. **Tracker** — saves jobs and updates role, company, location, posting URL, status (`saved`, `applied`, `interview`, `offer`, `rejected`, `manual_review`, `failed`), notes, and match score. Duplicate posting URLs resolve to the existing tracker record. Changes persist in SQLite locally and Postgres in production.
 6. **Profile** — saves name, email, location, education, skills, interests, and resume text; values reload after refresh and prefill other forms.
 7. **Automation** — discovers and evaluates jobs, applies preference filters, deduplicates by job key, enforces a daily cap and emergency stop, and queues eligible jobs for manual review. Pause/resume/stop controls and run logs are available in the dashboard.
 

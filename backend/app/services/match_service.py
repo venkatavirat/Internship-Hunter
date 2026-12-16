@@ -2,10 +2,11 @@ import json
 import re
 from typing import Any
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from ..models.db_models import JobListing, MatchResult, Profile, ProfileExtra, utcnow
+from ..models.db_models import Application, JobListing, MatchResult, Profile, ProfileExtra, utcnow
 from ..models.schemas import JobMatchResultOut
 from .matching_service import ALGORITHM_VERSION, compute_match, job_fingerprint, maybe_enhance_with_ai, profile_fingerprint
 
@@ -37,7 +38,7 @@ def _job_dict(row: JobListing) -> dict[str, Any]:
         try:
             data = json.loads(v)
             return data if isinstance(data, list) else []
-        except Exception:
+        except json.JSONDecodeError:
             return [item.strip() for item in re.split(r"[,;\n|]+", v) if item.strip()]
     return {
         "id": row.id,
@@ -74,10 +75,15 @@ def _load_cached(db: Session, *, job_id: int, profile_fp: str, job_fp: str) -> M
 def _to_out(row: MatchResult, *, cached: bool) -> JobMatchResultOut:
     try:
         payload = json.loads(row.result_json or "{}")
-        if not isinstance(payload, dict):
-            payload = {}
-    except Exception:
-        payload = {}
+    except json.JSONDecodeError as error:
+        raise RuntimeError("Stored match result is invalid; force a refresh.") from error
+    if not isinstance(payload, dict) or not {
+        "overall_score",
+        "match_category",
+        "confidence",
+        "score_breakdown",
+    }.issubset(payload):
+        raise RuntimeError("Stored match result is incomplete; force a refresh.")
     payload.setdefault("job_id", row.job_id)
     payload.setdefault("overall_score", row.overall_score)
     payload.setdefault("match_category", row.match_category)
@@ -109,6 +115,24 @@ def _update_cache_row(row: MatchResult, result: dict[str, Any]) -> None:
     row.updated_at = utcnow()
 
 
+def _sync_tracked_application_score(db: Session, job: JobListing, score: int) -> bool:
+    identities = []
+    if job.url:
+        identities.append(Application.url == job.url)
+    if job.external_id and job.source:
+        identities.append(and_(Application.source == job.source, Application.job_id == job.external_id))
+    if not identities:
+        return False
+
+    changed = False
+    tracked = db.query(Application).filter(or_(*identities)).all()
+    for application in tracked:
+        if application.match_score != score:
+            application.match_score = score
+            changed = True
+    return changed
+
+
 async def match_job(db: Session, *, job_id: int, force_refresh: bool = False, use_ai: bool = True) -> JobMatchResultOut:
     job_row = db.query(JobListing).filter(JobListing.id == job_id).first()
     if not job_row:
@@ -123,17 +147,20 @@ async def match_job(db: Session, *, job_id: int, force_refresh: bool = False, us
             if use_ai and cached.ai_status == "skipped":
                 try:
                     base_result = json.loads(cached.result_json or "{}")
-                except json.JSONDecodeError:
-                    base_result = {}
+                except json.JSONDecodeError as error:
+                    raise RuntimeError("Stored match result is invalid; force a refresh.") from error
                 if isinstance(base_result, dict) and "overall_score" in base_result:
                     result = await maybe_enhance_with_ai(base_result, profile=profile, job=job)
                     cached.ai_used = bool(result.get("ai_used"))
                     cached.ai_status = str(result.get("ai_status") or "unavailable")
                     cached.result_json = json.dumps(result, ensure_ascii=False, default=str)
                     cached.updated_at = utcnow()
+                    _sync_tracked_application_score(db, job_row, int(result["overall_score"]))
                     db.commit()
                     db.refresh(cached)
                     return _to_out(cached, cached=False)
+            if _sync_tracked_application_score(db, job_row, cached.overall_score):
+                db.commit()
             return _to_out(cached, cached=True)
 
     base = compute_match(profile, job)
@@ -158,6 +185,7 @@ async def match_job(db: Session, *, job_id: int, force_refresh: bool = False, us
         )
         db.add(row)
     _update_cache_row(row, result)
+    _sync_tracked_application_score(db, job_row, int(result["overall_score"]))
     try:
         db.commit()
     except IntegrityError:
@@ -166,6 +194,7 @@ async def match_job(db: Session, *, job_id: int, force_refresh: bool = False, us
         if row is None:
             raise
         _update_cache_row(row, result)
+        _sync_tracked_application_score(db, job_row, int(result["overall_score"]))
         db.commit()
     db.refresh(row)
     return _to_out(row, cached=False)

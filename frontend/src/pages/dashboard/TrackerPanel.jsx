@@ -18,8 +18,8 @@ export default function TrackerPanel({ state }) {
     setPendingDeleteId,
   } = state
 
-  function updateNotes(id, value) {
-    setApps((previous) => previous.map((item) => (item.id === id ? { ...item, notes: value } : item)))
+  function updateApplicationField(id, field, value) {
+    setApps((previous) => previous.map((item) => (item.id === id ? { ...item, [field]: value } : item)))
   }
 
   return (
@@ -72,13 +72,44 @@ export default function TrackerPanel({ state }) {
               {apps.map((application) => (
                 <tr key={application.id}>
                   <td>
-                    <div className="body-4">{application.title}</div>
-                    <div className="caption-3 muted">{application.location || ''}</div>
+                    <input
+                      type="text"
+                      value={application.title}
+                      maxLength={300}
+                      onChange={(event) => updateApplicationField(application.id, 'title', event.target.value)}
+                      onBlur={(event) => updateApp(application.id, { title: event.target.value })}
+                      aria-label={`Role for ${application.title}`}
+                    />
+                    <input
+                      type="text"
+                      value={application.location || ''}
+                      maxLength={200}
+                      onChange={(event) => updateApplicationField(application.id, 'location', event.target.value)}
+                      onBlur={(event) => updateApp(application.id, { location: event.target.value })}
+                      aria-label={`Location for ${application.title}`}
+                    />
+                    <input
+                      type="url"
+                      value={application.url || ''}
+                      maxLength={2000}
+                      onChange={(event) => updateApplicationField(application.id, 'url', event.target.value)}
+                      onBlur={(event) => updateApp(application.id, { url: event.target.value })}
+                      aria-label={`Posting URL for ${application.title}`}
+                    />
                     {application.url && (
-                      <a className="caption-3 text-link" href={application.url} target="_blank" rel="noreferrer">Posting</a>
+                      <a className="caption-3 text-link" href={application.url} target="_blank" rel="noreferrer">Open posting</a>
                     )}
                   </td>
-                  <td className="body-6">{application.company || '-'}</td>
+                  <td>
+                    <input
+                      type="text"
+                      value={application.company || ''}
+                      maxLength={300}
+                      onChange={(event) => updateApplicationField(application.id, 'company', event.target.value)}
+                      onBlur={(event) => updateApp(application.id, { company: event.target.value })}
+                      aria-label={`Company for ${application.title}`}
+                    />
+                  </td>
                   <td>
                     <select
                       className="status-select body-6"
@@ -98,7 +129,7 @@ export default function TrackerPanel({ state }) {
                       type="text"
                       value={application.notes || ''}
                       placeholder="Add notes..."
-                      onChange={(event) => updateNotes(application.id, event.target.value)}
+                      onChange={(event) => updateApplicationField(application.id, 'notes', event.target.value)}
                       onBlur={(event) => updateApp(application.id, { notes: event.target.value })}
                       aria-label={`Notes for ${application.title}`}
                     />

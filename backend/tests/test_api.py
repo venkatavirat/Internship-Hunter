@@ -183,6 +183,8 @@ def test_application_crud():
     app = r.json()
     assert app["title"] == "Software Intern"
     app_id = app["id"]
+    created_at = app["created_at"]
+    initial_updated_at = app["updated_at"]
 
     # Duplicate URL should not create a second tracker record.
     r_dup = client.post("/api/applications", json={**create, "notes": "duplicate attempt"})
@@ -191,7 +193,34 @@ def test_application_crud():
 
     r = client.get("/api/applications")
     assert r.status_code == 200
+    assert len([item for item in r.json() if item["url"] == create["url"]]) == 1
     assert any(a["id"] == app_id for a in r.json())
+
+    time.sleep(0.002)
+    r = client.patch(
+        f"/api/applications/{app_id}",
+        json={
+            "title": "Backend Intern",
+            "company": "New Acme",
+            "location": "Bengaluru",
+            "url": "https://example.com/backend-intern",
+        },
+    )
+    assert r.status_code == 200
+    assert r.json()["title"] == "Backend Intern"
+    assert r.json()["company"] == "New Acme"
+    assert r.json()["location"] == "Bengaluru"
+    assert r.json()["url"] == "https://example.com/backend-intern"
+    assert r.json()["created_at"] == created_at
+    assert r.json()["updated_at"] != initial_updated_at
+
+    other = client.post("/api/applications", json={**create, "url": "https://example.com/other"})
+    assert other.status_code == 200
+    duplicate_edit = client.patch(
+        f"/api/applications/{app_id}",
+        json={"url": "https://example.com/other"},
+    )
+    assert duplicate_edit.status_code == 409
 
     r = client.patch(f"/api/applications/{app_id}", json={"status": "applied", "notes": "applied today"})
     assert r.status_code == 200

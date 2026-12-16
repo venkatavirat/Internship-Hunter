@@ -61,7 +61,23 @@ def update_application(app_id: int, payload: ApplicationUpdate, db: Session = De
     app = db.get(Application, app_id)
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True, exclude_none=True)
+    if "url" in updates:
+        updates["url"] = updates["url"].strip()
+        if updates["url"]:
+            duplicate = (
+                db.query(Application)
+                .filter(Application.url == updates["url"], Application.id != app_id)
+                .first()
+            )
+            if duplicate:
+                raise HTTPException(status_code=409, detail="A tracked application with this URL already exists.")
+    for field in ("title", "company", "location"):
+        if field in updates:
+            updates[field] = updates[field].strip()
+    if "title" in updates and not updates["title"]:
+        raise HTTPException(status_code=422, detail="Application title cannot be empty.")
+    for field, value in updates.items():
         setattr(app, field, value)
     db.add(app)
     db.commit()

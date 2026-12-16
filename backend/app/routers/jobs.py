@@ -99,6 +99,8 @@ async def jobs_match_one(job_id: int, payload: JobMatchRequest, db: Session = De
         return await match_job(db, job_id=job_id, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
     except ValueError:
         raise HTTPException(status_code=404, detail="Job not found")
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("/jobs/{job_id}/match", response_model=JobMatchResultOut)
@@ -107,12 +109,17 @@ async def jobs_match_get(job_id: int, force_refresh: bool = Query(default=False)
         return await match_job(db, job_id=job_id, force_refresh=force_refresh, use_ai=use_ai)
     except ValueError:
         raise HTTPException(status_code=404, detail="Job not found")
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.post("/jobs/match/batch", response_model=JobMatchBatchResponse)
 async def jobs_match_batch(payload: JobMatchBatchRequest, db: Session = Depends(get_db)) -> JobMatchBatchResponse:
-    profile_fp, results, warnings = await match_jobs(db, job_ids=payload.job_ids, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
-    return JobMatchBatchResponse(profile_fingerprint=profile_fp, results=results, warnings=warnings)
+    try:
+        profile_fp, results, warnings = await match_jobs(db, job_ids=payload.job_ids, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
+        return JobMatchBatchResponse(profile_fingerprint=profile_fp, results=results, warnings=warnings)
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("/saved-searches", response_model=list[SavedSearchOut])

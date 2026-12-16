@@ -285,6 +285,10 @@ class ApplicationPatch(BaseModel):
 
 
 class ApplicationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    company: str | None = Field(default=None, max_length=300)
+    location: str | None = Field(default=None, max_length=200)
+    url: str | None = Field(default=None, max_length=2000)
     status: ApplicationStatus | None = None
     notes: str | None = Field(default=None, max_length=10000)
     match_score: int | None = Field(default=None, ge=0, le=100)

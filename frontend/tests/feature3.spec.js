@@ -102,7 +102,20 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
   const cache = new Map()
   const seenSearches = []
   const batchCalls = []
+  let failApplicationsList = false
   let nextMatchGate = null
+
+  function persistMatchScore(result) {
+    const matchedJob = jobs.find((item) => item.db_id === result.job_id)
+    if (!matchedJob) return
+    applications = applications.map((application) => {
+      const sameUrl = matchedJob.url && application.url === matchedJob.url
+      const sameExternalId = matchedJob.id && application.source === matchedJob.source && application.job_id === matchedJob.id
+      return sameUrl || sameExternalId
+        ? { ...application, match_score: result.overall_score, updated_at: new Date().toISOString() }
+        : application
+    })
+  }
 
   await page.route('**/api/**', async (route) => {
     const request = route.request()
@@ -122,11 +135,21 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
       profile = { ...profile, ...body }
       response = profile
     } else if (path === '/applications' && method === 'GET') {
-      response = applications
+      if (failApplicationsList) {
+        status = 503
+        response = { detail: 'Tracker temporarily unavailable.' }
+      } else {
+        response = applications
+      }
     } else if (path === '/applications' && method === 'POST') {
-      const application = { ...body, id: applications.length + 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
-      applications = [...applications, application]
-      response = application
+      const existing = body.url && applications.find((item) => item.url === body.url)
+      if (existing) {
+        response = existing
+      } else {
+        const application = { ...body, id: applications.length + 1, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }
+        applications = [...applications, application]
+        response = application
+      }
     } else if (/^\/applications\/\d+$/.test(path) && method === 'PATCH') {
       const id = Number(path.split('/').pop())
       applications = applications.map((app) => app.id === id ? { ...app, ...body } : app)
@@ -163,13 +186,16 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
       response = jobs.find((item) => item.db_id === Number(path.split('/')[2])) || {}
     } else if (path === '/jobs/match/batch' && method === 'POST') {
       batchCalls.push(body)
+      const results = (body.job_ids || []).map((id) => {
+        const key = `${id}:${profile.skills}:${revision}`
+        if (!cache.has(key)) cache.set(key, matchResult(id, { profile, revision, useAi: false }))
+        const result = { ...cache.get(key), cached: true }
+        persistMatchScore(result)
+        return result
+      })
       response = {
         profile_fingerprint: `profile-${profile.skills || 'empty'}`,
-        results: (body.job_ids || []).map((id) => {
-          const key = `${id}:${profile.skills}:${revision}`
-          if (!cache.has(key)) cache.set(key, matchResult(id, { profile, revision, useAi: false }))
-          return { ...cache.get(key), cached: true }
-        }),
+        results,
         warnings: [],
       }
     } else if (/^\/jobs\/\d+\/match$/.test(path) && method === 'POST') {
@@ -182,6 +208,7 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
         response = matchResult(id, { profile, revision, useAi: body.use_ai !== false, cached: false })
         cache.set(key, response)
       }
+      persistMatchScore(response)
     } else if (path === '/resume/extract' && method === 'POST') {
       response = {
         filename: 'resume.txt',
@@ -214,6 +241,7 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
     get revision() { return revision },
     set revision(value) { revision = value },
     get applications() { return applications },
+    set failApplicationsList(value) { failApplicationsList = value },
     get savedSearches() { return savedSearches },
     delayNextMatch() {
       let release
@@ -271,8 +299,38 @@ test('Feature 3 individual match, details, refresh, batch, reload and cache inva
   await page.getByRole('button', { name: 'Discover' }).click()
   await expect(page.getByRole('button', { name: 'Match job' })).toBeVisible()
   await expect(page.getByText('65/100', { exact: true })).not.toBeVisible()
-  await page.getByRole('button', { name: 'Match job' }).click()
+  await page.getByRole('button', { name: /Match job|Match again/ }).click()
   await expect(page.getByText('82/100', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Save to tracker' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Application tracker' })).toBeVisible()
+  await expect(page.getByText('82', { exact: true })).toBeVisible()
+  const statusRequest = page.waitForResponse((response) => (
+    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
+  ))
+  await page.getByLabel('Status for Backend Python Intern').selectOption('applied')
+  await statusRequest
+  const notesRequest = page.waitForResponse((response) => (
+    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
+  ))
+  const trackerNotes = page.getByLabel('Notes for Backend Python Intern')
+  await trackerNotes.fill('Applied through the original posting')
+  await trackerNotes.blur()
+  await notesRequest
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByLabel('Status for Backend Python Intern')).toHaveValue('applied')
+  await expect(page.getByLabel('Notes for Backend Python Intern')).toHaveValue('Applied through the original posting')
+  await page.reload()
+  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await expect(page.getByLabel('Status for Backend Python Intern')).toHaveValue('applied')
+  await expect(page.getByLabel('Notes for Backend Python Intern')).toHaveValue('Applied through the original posting')
+  await expect(page.getByText('82', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Discover' }).click()
+  await page.getByRole('searchbox').fill('Backend Python Intern')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Backend Python Intern' })).toBeVisible()
+  await page.getByRole('button', { name: 'Save to tracker' }).first().click()
+  expect(mocks.applications).toHaveLength(1)
+  await page.getByRole('button', { name: 'Discover' }).click()
 
   mocks.revision = 2
   mocks.jobs = [job(1, 'Backend Python Intern')]
@@ -281,7 +339,80 @@ test('Feature 3 individual match, details, refresh, batch, reload and cache inva
   await expect(page.getByText('91/100', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Refresh match' }).click()
   await expect(page.getByText('91/100', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await expect(page.getByText('91', { exact: true })).toBeVisible()
   expect(mocks.batchCalls.length).toBeGreaterThan(1)
+})
+
+test('Feature 4 tracker empty and error states, job details, duplicate save and reload persistence', async ({ page }) => {
+  const mocks = await installApiMocks(page)
+  await page.goto('/app')
+  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await expect(page.getByText('No tracked applications yet')).toBeVisible()
+
+  mocks.failApplicationsList = true
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByText('Tracker temporarily unavailable.')).toBeVisible()
+  mocks.failApplicationsList = false
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(page.getByText('No tracked applications yet')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Discover', exact: true }).click()
+  await page.getByRole('searchbox').fill('Backend Python Intern')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Backend Python Intern' })).toBeVisible()
+  await page.getByRole('button', { name: /Match job|Match again/ }).click()
+  await expect(page.getByText('65/100', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Save to tracker' }).first().click()
+  await expect(page.getByRole('heading', { name: 'Application tracker' })).toBeVisible()
+  await expect(page.getByText('65', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Discover', exact: true }).click()
+  await page.getByRole('button', { name: 'Save to tracker' }).first().click()
+  expect(mocks.applications).toHaveLength(1)
+  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+
+  const role = page.getByLabel('Role for Backend Python Intern')
+  const waitForApplicationUpdate = () => page.waitForResponse((response) => (
+    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
+  ))
+  let updateRequest = waitForApplicationUpdate()
+  await role.fill('Backend Engineering Intern')
+  await page.getByLabel('Role for Backend Engineering Intern').blur()
+  await updateRequest
+  updateRequest = waitForApplicationUpdate()
+  await page.getByLabel('Company for Backend Engineering Intern').fill('Example Labs')
+  await page.getByLabel('Company for Backend Engineering Intern').blur()
+  await updateRequest
+  updateRequest = waitForApplicationUpdate()
+  await page.getByLabel('Location for Backend Engineering Intern').fill('Remote - India')
+  await page.getByLabel('Location for Backend Engineering Intern').blur()
+  await updateRequest
+  updateRequest = waitForApplicationUpdate()
+  await page.getByLabel('Posting URL for Backend Engineering Intern').fill('https://example.com/jobs/updated')
+  await page.getByLabel('Posting URL for Backend Engineering Intern').blur()
+  await updateRequest
+  const statusRequest = page.waitForResponse((response) => (
+    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
+  ))
+  await page.getByLabel('Status for Backend Engineering Intern').selectOption('interview')
+  await statusRequest
+  const notesRequest = page.waitForResponse((response) => (
+    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
+  ))
+  const notes = page.getByLabel('Notes for Backend Engineering Intern')
+  await notes.fill('Interview scheduled')
+  await notes.blur()
+  await notesRequest
+  await page.reload()
+  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await expect(page.getByLabel('Role for Backend Engineering Intern')).toHaveValue('Backend Engineering Intern')
+  await expect(page.getByLabel('Company for Backend Engineering Intern')).toHaveValue('Example Labs')
+  await expect(page.getByLabel('Location for Backend Engineering Intern')).toHaveValue('Remote - India')
+  await expect(page.getByLabel('Posting URL for Backend Engineering Intern')).toHaveValue('https://example.com/jobs/updated')
+  await expect(page.getByLabel('Status for Backend Engineering Intern')).toHaveValue('interview')
+  await expect(page.getByLabel('Notes for Backend Engineering Intern')).toHaveValue('Interview scheduled')
+  await expect(page.getByText('65', { exact: true })).toBeVisible()
 })
 
 test('Feature 3 incomplete profile and deterministic fallback when AI is unavailable', async ({ page }) => {
@@ -348,7 +479,7 @@ test('Feature 2 Discover filters, pagination, saved searches, details and tracke
   await expect(page.getByText('Work mode: remote')).toBeVisible()
   await page.getByRole('button', { name: 'Save to tracker' }).first().click()
   await expect(page.getByRole('heading', { name: 'Application tracker' })).toBeVisible()
-  await expect(page.getByText('Engineering Intern 1', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Role for Engineering Intern 1')).toHaveValue('Engineering Intern 1')
 
   await page.getByRole('button', { name: 'Profile' }).click()
   await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()

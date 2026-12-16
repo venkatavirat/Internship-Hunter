@@ -33,6 +33,14 @@ function profileToForm(profile) {
   }
 }
 
+function trackedJobMatches(application, job) {
+  const sameUrl = Boolean(job.url && application.url === job.url)
+  const sameExternalId = Boolean(
+    job.id && job.source === application.source && String(job.id) === application.job_id,
+  )
+  return sameUrl || sameExternalId
+}
+
 const defaultAutomationSettings = {
   enabled: false,
   paused: false,
@@ -104,6 +112,7 @@ export function useDashboardState(setTab) {
   const [appsErr, setAppsErr] = useState('')
   const [updatingAppId, setUpdatingAppId] = useState(null)
   const [pendingDeleteId, setPendingDeleteId] = useState(null)
+  const appsLoadVersionRef = useRef(0)
 
   const [automation, setAutomation] = useState(null)
   const [automationSettings, setAutomationSettings] = useState(defaultAutomationSettings)
@@ -198,15 +207,21 @@ export function useDashboardState(setTab) {
 
   const loadApps = useCallback(async (options = {}) => {
     const epoch = authEpochRef.current
+    const requestVersion = ++appsLoadVersionRef.current
+    const matchRequestVersion = options?.matchRequestVersion
+    const isCurrentRequest = () => (
+      requestVersion === appsLoadVersionRef.current
+      && (matchRequestVersion === undefined || matchRequestVersion === matchRequestVersionRef.current)
+    )
     const silent = Boolean(options?.silent)
     if (!silent) setAppsLoading(true)
     setAppsErr('')
     try {
       const data = await api.listApplications()
-      setApps(data)
+      if (isCurrentRequest()) setApps(data)
       return true
     } catch (error) {
-      handleApiError(error, setAppsErr, epoch)
+      if (isCurrentRequest()) handleApiError(error, setAppsErr, epoch)
       return false
     } finally {
       if (!silent) setAppsLoading(false)
@@ -287,6 +302,17 @@ export function useDashboardState(setTab) {
     return String(job?.db_id || job?.id || '')
   }
 
+  function syncTrackedScores(results, candidateJobs) {
+    const scoresByJobId = new Map(
+      results.map((result) => [String(result.job_id), result.overall_score]),
+    )
+    setApps((previous) => previous.map((application) => {
+      const job = candidateJobs.find((candidate) => trackedJobMatches(application, candidate))
+      const score = job ? scoresByJobId.get(String(job.db_id)) : undefined
+      return score === undefined ? application : { ...application, match_score: score }
+    }))
+  }
+
   async function onMatchJob(job, forceRefresh = false) {
     const key = matchJobKey(job)
     const dbId = job?.db_id
@@ -301,6 +327,8 @@ export function useDashboardState(setTab) {
       const result = await api.matchJob(dbId, { force_refresh: forceRefresh, use_ai: true })
       if (requestVersion === matchRequestVersionRef.current) {
         setMatchResults((prev) => ({ ...prev, [key]: result }))
+        syncTrackedScores([result], [job])
+        await loadApps({ silent: true, matchRequestVersion: requestVersion })
       }
     } catch (error) {
       if (requestVersion === matchRequestVersionRef.current) {
@@ -332,10 +360,12 @@ export function useDashboardState(setTab) {
         }
         return next
       })
+      syncTrackedScores(data.results || [], jobs)
       setMatchErrors((prev) => ({
         ...prev,
         visible: data.warnings?.length ? data.warnings.join(' ') : '',
       }))
+      await loadApps({ silent: true, matchRequestVersion: requestVersion })
     } catch (error) {
       if (requestVersion === matchRequestVersionRef.current) {
         handleApiError(error, (message) => setMatchErrors((prev) => ({ ...prev, visible: message })))
@@ -357,6 +387,8 @@ export function useDashboardState(setTab) {
         for (const result of data.results || []) next[String(result.job_id)] = result
         return next
       })
+      syncTrackedScores(data.results || [], visibleJobs)
+      await loadApps({ silent: true, matchRequestVersion: requestVersion })
       setMatchErrors((prev) => ({
         ...prev,
         visible: data.warnings?.length ? data.warnings.join(' ') : '',
@@ -453,6 +485,7 @@ export function useDashboardState(setTab) {
     setSavingJobId(job.id)
     setAppsErr('')
     try {
+      const match = job.db_id ? matchResults[String(job.db_id)] : null
       await api.createApplication({
         job_id: job.id,
         source: job.source,
@@ -463,7 +496,7 @@ export function useDashboardState(setTab) {
         status: 'saved',
         notes: '',
         job_description: job.description || '',
-        match_score: null,
+        match_score: match?.overall_score ?? null,
       })
       await loadApps({ silent: true })
       setTab('tracker')
