@@ -86,6 +86,8 @@ export const api = {
     return request(`/jobs/search?${params.toString()}`);
   },
   getJob: (id) => request(`/jobs/${id}`),
+  matchJob: (id, payload = {}) => request(`/jobs/${id}/match`, { method: 'POST', body: JSON.stringify(payload) }),
+  matchJobsBatch: (payload) => request('/jobs/match/batch', { method: 'POST', body: JSON.stringify(payload) }),
   listSavedSearches: () => request('/saved-searches'),
   createSavedSearch: (payload) => request('/saved-searches', { method: 'POST', body: JSON.stringify(payload) }),
   updateSavedSearch: (id, payload) => request(`/saved-searches/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),

@@ -1,97 +1,61 @@
-# FEATURE_ACCEPTANCE.md
+# Feature Acceptance
 
-Generated: 2026-12-16 (sequential completion mode)
-Rule: complete one feature at a time in dependency order. Do not mark complete without evidence.
+Acceptance is based on recorded evidence. Local mock-based checks do not prove live provider, job-source, or production behavior.
 
-## Status legend
-- VERIFIED COMPLETE
-- IMPLEMENTED, NOT VERIFIED
-- BLOCKED
-- NOT IMPLEMENTED
+## Status summary
 
-## Dependency-ordered queue
-
-### 1. Resume and candidate profile system (CURRENT - stopped after this feature)
-| Requirement | Status | Evidence / notes |
+| Feature | Status | Notes |
 |---|---|---|
-| PDF/DOCX upload | IMPLEMENTED, NOT VERIFIED | Backend `POST /api/resume/extract` accepts PDF/DOCX/TXT with size/type/empty validation (`backend/app/routers/resume.py`). Frontend upload accepts `.pdf,.docx,.txt` (`frontend/src/pages/dashboard/ResumePanel.jsx`). Automated tests cover TXT+DOCX extraction and unsupported type (`backend/tests/test_api.py`). No browser/E2E upload proof. |
-| Text extraction and validation | VERIFIED (local automated) | TXT/DOCX extraction tests pass; unsupported type rejected (400). PDF path uses existing `pdfplumber` extractor with error handling; not separately re-tested with a real PDF in this pass. |
-| Structured extraction of education, skills, projects, experience | IMPLEMENTED, NOT VERIFIED | Deterministic no-AI extractor added (`extract_structured_profile` in `backend/app/services/resume_service.py`) returns name/email/phone/links/skills/education/projects/experience/certifications/warnings. TXT/DOCX tests assert structured fields. Real-world resume formats not fully validated. |
-| Editable candidate profile | VERIFIED (local automated/API) | Profile extended with phone/links/projects/experience/certifications (`backend/app/models/{db_models,schemas}.py`, `backend/app/routers/profile.py`, new `profile_extras` table). `PUT/GET /api/profile` persists extra fields (pytest). Frontend Profile form edits/saves these fields (`frontend/src/pages/dashboard/ProfilePanel.jsx`). |
-| User verification/correction of extracted data | IMPLEMENTED, NOT VERIFIED | Resume panel shows extracted fields + warnings and "Apply to profile (empty fields)" then user reviews/saves in Profile. No dedicated confirmation workflow/E2E. |
-| Persistent database storage | VERIFIED (local automated/API) | Profile extras persist via API test. Resume versions persist/list/compare via API tests (`/api/resume/versions*`). Uses existing SQLite/local DB init (`ResumeVersion`/`ProfileExtra` tables created by `init_db()`). |
-| Resume version history | VERIFIED (local automated/API) | `POST/GET /api/resume/versions` implemented; create/list test passes. Frontend lists versions and can save version. |
-| Resume comparison | VERIFIED (local automated/API) | `GET /api/resume/versions/compare` implemented (text diff + bullet/summary changes). Test passes. Frontend compare UI renders added/removed lines. |
-| Job-specific resume tailoring using verified candidate information | PARTIAL / NOT VERIFIED | Existing AI tailoring endpoint (`/api/resume/assist`) remains; tailored PDF/DOCX endpoints exist. Tailoring still based on provided resume text/JD (and AI) not strictly grounded to verified structured profile fields; no live AI/provider verification. "Never invent" instruction remains in prompt but not independently proven. |
-| PDF and DOCX generation | IMPLEMENTED, NOT VERIFIED | Existing PDF generator (`backend/app/services/pdf_service.py`) used; new DOCX generator added (`backend/app/services/docx_service.py`). Tailored download endpoints: `/api/resume/tailored-pdf` and `/api/resume/tailored-docx` (`backend/app/routers/resume.py`). No automated download-content test; DOCX/PDF generation depends on AI assist call. |
-| Download endpoints and frontend integration | IMPLEMENTED, NOT VERIFIED | Frontend has Download PDF/DOCX buttons and API methods (`frontend/src/api.js`, `frontend/src/hooks/useDashboardState.js`, `frontend/src/pages/dashboard/ResumePanel.jsx`). Backend endpoints added. Not browser/E2E verified; requires AI assist success for tailored generation. |
+| 1. Resume and candidate profile system | **NOT ACCEPTED** | Core flows exist, but real PDF/browser upload and tailored download verification are incomplete; tailoring is not fully grounded in verified structured profile fields. |
+| 2. Job discovery and management | **LOCALLY VERIFIED** | Existing API/UI and prior local E2E evidence are documented below. Live source availability and live PostgreSQL migration remain unverified. |
+| 3. AI job matching and scoring | **IMPLEMENTED; acceptance pending verified push** | Current review and full local verification evidence below. |
+| 4. Application tracking | **PARTIAL; next roadmap feature** | Basic tracker CRUD exists; lifecycle and matching integration need review and implementation. |
 
-**Feature 1 stop decision:** Core backend/data/UI plumbing landed and local automated checks pass, but Feature 1 is **not fully verified end-to-end** (missing Playwright E2E, no real PDF/DOCX browser download verification, tailoring not fully grounded to verified structured profile, OCR not implemented). Per instruction, stopped after Feature 1 and did not begin Feature 2.
+## Feature 1 — Resume and candidate profile system
 
-### 2. Job discovery and management
-| Requirement | Status | Evidence / notes |
-|---|---|---|
-| Complete Remotive/Arbeitnow integrations | PARTIAL | Existing integration present; not reworked this pass. |
-| Additional legitimate free sources where permitted | NOT IMPLEMENTED |  |
-| Normalize/dedupe/expire listings | PARTIAL | Basic dedupe exists; no expiry/removal lifecycle. |
-| Save source URLs and discovery timestamps | PARTIAL |  |
-| Location/country/remote-hybrid-onsite/internship filters | NOT IMPLEMENTED |  |
-| Saved searches/preferences | NOT IMPLEMENTED |  |
-| Reliable search/sorting/pagination | PARTIAL |  |
-| Source outages/invalid listings handling | PARTIAL |  |
+**Status: NOT ACCEPTED.** The backend and frontend include profile extras, resume extraction, review/apply, version history/comparison, and tailored PDF/DOCX paths. Local API tests cover TXT/DOCX extraction and profile/version persistence. The following acceptance gaps remain:
 
-### 3. AI job matching
-- PARTIAL / NOT IMPLEMENTED (not started this pass).
+- Real PDF extraction and browser upload/download flows have not been independently verified in this pass.
+- Tailoring is not yet demonstrated to be grounded only in user-verified structured profile data.
+- Scanned-document OCR is not implemented.
 
-### 4. Application tracking
-- PARTIAL (duplicate URL guard added earlier; broader lifecycle not implemented).
+Do not represent Feature 1 as accepted until these gaps are resolved or explicitly waived.
 
-### 5. Automation
-- PARTIAL / BLOCKED (workflow file exists; no real run/secret proof).
+## Feature 2 — Job discovery and management
 
-### 6. Monitoring and reliability
-- NOT IMPLEMENTED as complete dashboard (basic health/AI status exist).
+**Status: LOCALLY VERIFIED.** The app has normalized Remotive, Arbeitnow, and best-effort Jobicy listings, persistence/deduplication/expiry, filtering, sorting, pagination, details, saved searches, and tracker handoff. Prior local E2E evidence records 39 passing checks with deterministic mocked source responses. This task's browser regressions also exercised Discover filtering, pagination, saved searches, details, and tracker handoff using mocked API responses.
 
-### 7. Frontend integration and responsive/accessibility improvements
-- PARTIAL.
+Limitations: live upstream availability and live Supabase/PostgreSQL migration were not verified in this pass; mocked source results are not live-provider verification.
 
-### 8. End-to-end testing and security audit
-- PARTIAL (backend pytest + frontend lint/build pass; no Playwright E2E; no security audit).
+## Feature 3 — AI job matching and scoring
 
-### 9. Production and cloud verification
-- BLOCKED (no authorized deploy/SSO verification; no GH Actions run evidence).
+**Status: IMPLEMENTED; acceptance pending verified push.**
 
-### 10. Documentation and final acceptance
-- PARTIAL.
+### Behavior reviewed
 
-## Evidence (this pass)
-- Backend tests: `cd backend && python -m pytest -q` => **31 passed**.
-- Frontend lint: `cd frontend && npm run -s lint` => pass.
-- Frontend build: `cd frontend && npm run -s build` => pass.
-- No Playwright E2E run. No live AI provider calls. No deploy/commit/push.
+- Deterministic score weights: required skills 35, preferred skills 10, projects 15, experience 15, education 10, eligibility 5, and location/work mode 10. Only assessable weighted points contribute to the normalized score; unavailable evidence is surfaced as insufficient data, not a match.
+- Required/preferred skills are identified from explicitly labeled description sections and cross-checked against job skills/tags. Candidate skill evidence excludes interests and location; token-boundary matching distinguishes Java from JavaScript.
+- Eligibility is not inferred from profile text. Detected constraints require manual verification and do not earn points.
+- Confidence, component breakdown, missing skills, evidence, and data limitations accompany the score. Scores are estimates, not selection guarantees.
+- AI is explanation-only: it cannot change deterministic score/category/weights or eligibility findings. Unconfigured/failed AI uses the deterministic result.
+- Provider routing uses the existing hard ₹0 free-model policy. No paid model, trial, credits, or automatic billing path was enabled or tested.
 
+### Cache and persistence
 
-## Feature 2 ? Job Discovery and Management (local progress, 2026-12-16)
-**Status:** IMPLEMENTED, LOCALLY VERIFIED (Playwright E2E passed on local run). Do NOT start Feature 3 before commit/push of accepted Feature 2.
+- Cache identity includes full normalized profile/job fingerprints and algorithm version `deterministic_v3`.
+- Profile/job changes and force refresh bypass stale results. A deterministic-only cache can be upgraded when AI is later requested.
+- Additive SQLite/PostgreSQL schema logic adds the version field and unique cache key; a SQLite legacy-schema migration test passes. Live PostgreSQL migration remains unverified.
 
-### Outcomes (current)
-- [x] Remotive normalized + outage-safe warnings.
-- [x] Arbeitnow normalized + outage-safe warnings.
-- [~] Additional legitimate free source added as best-effort: Jobicy public JSON API (no scraping/CAPTCHA bypass; non-fatal).
-- [x] Normalized schema persisted (`JobListing` + `JobOut`) with source/external_id/url/application_url/timestamps/country/work_mode/category/skills/salary/expiry flags.
-- [x] Dedupe by normalized URL (fallback title/company/source key).
-- [x] Stale listings marked expired (>45 days unseen), no deletion; `include_expired` supported.
-- [x] Search/filter/sort/pagination/detail endpoints; Discover UI wired to real API.
-- [x] Saved searches CRUD + UI; saved jobs uses existing tracker flow.
-- [x] Source outages do not break app (warnings; persisted data remains queryable).
+### Verification evidence for this review
 
-### Evidence
-- [x] Backend tests: `cd backend && python -m pytest -q` ? **32 passed** (persistence/normalization/filter/detail/saved-search CRUD; deterministic mocked fetches).
-- [x] Frontend: `npm run -s lint` pass; `npm run -s build` pass.
-- [x] Playwright E2E (real local app, Chromium headless, deterministic mocked source responses): **39/39 passed**. Covered: dashboard/discover load; discovered jobs from persisted backend data; search by title/company/keyword; location & country filters; remote/hybrid/onsite filters; internship category filter; sort; pagination (API + UI next/prev); job detail with source/application URL; save to tracker; create/reuse/delete saved search; refresh persistence (jobs + tracker + saved search); empty/loading/error states; source-failure warning while page remains usable; partial source failure still shows results + warning.
-- [ ] Real Supabase/Postgres migration verification (pending; SQLite additive migration path covered by code).
+- Backend: `python -m pytest -q` — **51 passed**.
+- Frontend: `npm run -s lint` — **passed**.
+- Frontend: `npm run -s build` — **passed**.
+- Playwright: `npm run test:e2e -- --reporter=line` — **3 passed**. Covers individual match, refresh, batch match, reload persistence, profile/job cache invalidation, incomplete profile, deterministic fallback, Discover filters/pagination/saved searches/details/tracker, and TXT resume extraction UI. API responses are deterministic mocks; this is browser integration evidence, not live API/provider verification.
+- No live AI provider calls, live PostgreSQL migration, production deployment, or real application submission was performed.
 
-### Gaps / blockers
-- Live upstream source availability not E2E-proven (tests use deterministic mocked fetches by design).
-- Real Supabase/Postgres migration not exercised on a live Postgres instance.
-- No production/Vercel verification (SSO-protected; no deploy performed).
+After the Feature 3 push succeeds, replace the pending status with **COMPLETE / ACCEPTED** and record the pushed commit hash and confirmed verification evidence.
+
+## Feature 4 — Application tracking
+
+This is the exact next feature named in the project roadmap. Existing tracker CRUD and save-job handoff are partial foundations; assess the lifecycle, status transitions, notes, duplicate handling, and match-score integration before implementation. Feature 4 depends on candidate/profile data (Feature 1), persisted job listings (Feature 2), and optional match results (Feature 3). Do not commit or push Feature 4 until it is reviewed.

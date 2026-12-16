@@ -1,43 +1,38 @@
-# PROJECT_STATUS.md (Internship Hunter)
+# Internship Hunter — Project Status
 
-Updated: 2026-12-16 (sequential completion mode ? Feature 1 only; no deploy/commit)
+## Current acceptance state
 
-## Current mode
-- **Sequential feature completion.** Only Feature 1 was worked on. Feature 2+ not started.
-- Preserved all existing uncommitted/untracked work. No destructive git commands. No commit/push/deploy.
-- Did NOT modify OpenCode global config and did NOT configure OpenCode coding-agent providers.
-- No secrets exposed. No paid services/APIs. No real job applications.
+- **Feature 1 — Resume and candidate profile:** not accepted. The core profile/resume flows exist, but real PDF/browser upload and tailored download verification remain incomplete, and tailoring has not been proven to use only verified structured profile fields.
+- **Feature 2 — Job discovery and management:** locally verified. Prior local E2E evidence covers mocked sources; live upstream availability and live PostgreSQL migration are not verified here.
+- **Feature 3 — AI job matching and scoring:** implementation reviewed and locally verified; acceptance is pending the authorized push and remote verification.
+- **Feature 4 — Application tracking:** partial existing tracker; next roadmap feature to implement after Feature 3 is accepted and pushed.
 
-## VERIFIED WORKING (local evidence)
-- Backend tests: `31 passed` (`cd backend && python -m pytest -q`).
-- Frontend lint: passed (`cd frontend && npm run -s lint`).
-- Frontend production build: passed (`cd frontend && npm run -s build`).
+Features 1–3 are not all accepted: Feature 1's documented acceptance gaps remain. No unsupported acceptance claim is made.
 
-## Feature 1 (Resume and candidate profile system) ? status
-**Not fully complete by strict acceptance bar; stopped here per instructions.**
+## Feature 3 review and verification
 
-Verified locally (automated/API/build):
-- Profile extended with phone/links/projects/experience/certifications; persisted via `GET/PUT /api/profile` (new `profile_extras` table; no destructive migration). Test passes.
-- Resume extract accepts PDF/DOCX/TXT with validation; returns deterministic structured fields (name/email/phone/links/skills/education/projects/experience/certifications/warnings). TXT + minimal DOCX extraction tests pass; unsupported type rejected.
-- Resume versions: create/list/compare endpoints (`/api/resume/versions`, `/api/resume/versions/compare`) with persistence. Tests pass.
-- DOCX tailored download endpoint added (`/api/resume/tailored-docx`); PDF endpoint retained.
-- Frontend Profile/Resume panels wired for extra fields, DOCX upload, extracted-field review/apply-to-profile, version save/list/compare, PDF/DOCX download buttons.
+The matching implementation uses deterministic weighted components, confidence/data-completeness reporting, separate required/preferred skill findings, manual eligibility review, and a versioned cache keyed by full candidate/job fingerprints. AI may provide explanatory context only; it cannot change the deterministic score, category, weights, or eligibility findings. Provider calls remain subject to the backend's hard ₹0 free-only policy. Profile/job changes and explicit refresh prevent stale cache reuse; late match responses are discarded after profile updates.
 
-Implemented but NOT verified end-to-end:
-- Real browser upload/download flow (no Playwright/E2E run).
-- Real PDF upload extraction against a real PDF file.
-- Tailored PDF/DOCX download end-to-end (requires working AI assist + provider credentials; no live AI configured/verified).
-- ?Tailoring uses verified candidate information only? is partial (AI tailoring still uses resume text/JD prompt; not strictly grounded to verified structured profile fields).
-- OCR for scanned resumes not implemented (optional).
+Review fixed false skill matches from contextual tags/interests, Java/JavaScript token collisions, misleading requirements when evidence was absent, and eligibility inference. Cache changes cover legacy comma-separated fields, algorithm-version invalidation, deterministic-cache AI upgrades, and a unique-key migration. The Discover filter's work-mode label now correctly targets its select control.
 
-## BLOCKED / external
-- Live AI provider verification (Gemini/OpenRouter) blocked: no backend-only keys configured here. NVIDIA remains disabled/unverified.
-- Playwright E2E for Feature 1 not executed (no test added/run this pass).
-- Production deploy/verification blocked (Vercel SSO/protected; no auth). GitHub Actions run proof blocked.
+Verification run locally:
 
-## Files changed this pass (working tree; includes preserved in-progress work)
-- Modified: `.env.example`, `backend/app/config.py`, `backend/app/main.py`, `backend/app/models/db_models.py`, `backend/app/models/schemas.py`, `backend/app/routers/health.py`, `backend/app/routers/profile.py`, `backend/app/routers/resume.py`, `backend/app/routers/applications.py`, `backend/app/services/ai_service.py`, `backend/app/services/analysis_service.py`, `backend/app/services/resume_service.py`, `backend/tests/test_api.py`, `frontend/src/api.js`, `frontend/src/hooks/useDashboardState.js`, `frontend/src/pages/DashboardPage.jsx`, `frontend/src/pages/dashboard/ProfilePanel.jsx`, `frontend/src/pages/dashboard/ResumePanel.jsx`
-- New/untracked: `backend/app/routers/ai.py`, `backend/app/services/ai_errors.py`, `backend/app/services/ai_policy.py`, `backend/app/services/ai_providers.py`, `backend/app/services/ai_usage.py`, `backend/app/services/ai_utils.py`, `backend/app/services/docx_service.py`, `frontend/src/pages/dashboard/AIStatusPanel.jsx`, `PROJECT_STATUS.md`, `FEATURE_ACCEPTANCE.md`
+- Backend: `python -m pytest -q` — **51 passed**.
+- Frontend: `npm run -s lint` — **passed**.
+- Frontend: `npm run -s build` — **passed**.
+- Playwright: `npm run test:e2e -- --reporter=line` — **3 passed**.
 
-## Next concrete step (only after user says continue)
-- Add/run Playwright E2E for Feature 1 (synthetic resume upload -> extract -> apply/edit profile -> save -> save version -> compare -> download attempt/mock) and fix defects; then ground tailoring to verified profile fields. Do NOT start Feature 2 until instructed.
+The Playwright workflows use deterministic mocked API responses. They cover individual matching, refresh, batch matching, reload persistence, profile/job cache invalidation, incomplete candidate data and AI fallback, plus Feature 2 Discover filtering/pagination/saved searches/details/tracker and the Feature 1 TXT resume-extraction UI. These results do not prove live AI/provider, upstream-job-source, or production behavior.
+
+## Limitations and safeguards
+
+- No live Gemini/OpenRouter/Ollama provider call or live Supabase/PostgreSQL migration was performed.
+- No production deployment was performed.
+- Feature 1 acceptance gaps listed above remain.
+- Free provider quotas/model availability may change; matching falls back to deterministic results. No paid API, credits, subscription, trial, or automatic billing was enabled.
+- No real internship application was submitted; no CAPTCHA, OTP, authentication, or anti-bot protection was bypassed.
+- Feature 3's push and remote verification are not yet recorded. Update this status with the actual commit hash and confirmed remote result after pushing.
+
+## Next roadmap feature
+
+**Feature 4 — Application tracking.** The original roadmap names this feature; existing tracker CRUD is only a partial foundation. After Feature 3 acceptance is confirmed, review tracker lifecycle/status transitions, notes, duplicate handling, and match-score integration; implement and test the remaining scope. Feature 4 must remain uncommitted and unpushed for review.

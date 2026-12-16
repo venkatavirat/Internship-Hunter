@@ -4,8 +4,18 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models.db_models import SavedSearch, utcnow
-from ..models.schemas import JobOut, JobSearchResponse, SavedSearchIn, SavedSearchOut
+from ..models.schemas import (
+    JobMatchBatchRequest,
+    JobMatchBatchResponse,
+    JobMatchRequest,
+    JobMatchResultOut,
+    JobOut,
+    JobSearchResponse,
+    SavedSearchIn,
+    SavedSearchOut,
+)
 from ..services.job_service import discover_and_store_jobs, get_job, query_jobs
+from ..services.match_service import match_job, match_jobs
 
 router = APIRouter()
 
@@ -29,69 +39,117 @@ async def jobs_search(
     location: str = Query(default="", max_length=100),
     country: str = Query(default="", max_length=100),
     work_mode: str = Query(default="", max_length=20),
-    category: str = Query(default="", max_length=50),
+    category: str = Query(default="", max_length=100),
     sort: str = Query(default="recent", max_length=20),
     include_expired: bool = Query(default=False),
     discover: bool = Query(default=True),
     db: Session = Depends(get_db),
 ) -> JobSearchResponse:
     warnings: list[str] = []
-    offset = (page - 1) * limit
     if discover:
-        # Fetch from external sources and persist (safe to rerun; deduped).
-        _created, warnings = await discover_and_store_jobs(db, query=q, limit=limit)
+        _, warnings = await discover_and_store_jobs(db, query=q, limit=limit)
     results, total = query_jobs(
-        db, q=q, limit=limit, offset=offset, source=source, location=location,
-        country=country, work_mode=work_mode, category=category, sort=sort, include_expired=include_expired,
+        db,
+        q=q,
+        source=source,
+        location=location,
+        country=country,
+        work_mode=work_mode,
+        category=category,
+        sort=sort,
+        include_expired=include_expired,
+        limit=limit,
+        offset=(page - 1) * limit,
     )
+    if discover and total == 0 and not warnings:
+        warnings.append("No jobs found for this query yet. Try a broader search or refresh later.")
+    filters_applied = {
+        "source": source,
+        "location": location,
+        "country": country,
+        "work_mode": work_mode,
+        "category": category,
+        "sort": sort,
+        "include_expired": include_expired,
+    }
     return JobSearchResponse(
-        query=q, count=len(results), total=total, page=page, page_size=limit, results=results, warnings=warnings,
-        filters_applied={"source": source, "location": location, "country": country, "work_mode": work_mode, "category": category, "sort": sort, "include_expired": include_expired, "discover": discover},
+        query=q,
+        count=len(results),
+        results=results,
+        warnings=warnings,
+        total=total,
+        page=page,
+        limit=limit,
+        page_size=limit,
+        filters_applied=filters_applied,
     )
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)
-def job_detail(job_id: int, db: Session = Depends(get_db)) -> JobOut:
-    job = get_job(db, job_id)
-    if not job:
+def jobs_get(job_id: int, db: Session = Depends(get_db)) -> JobOut:
+    row = get_job(db, job_id)
+    if not row:
         raise HTTPException(status_code=404, detail="Job not found")
-    return job
+    return row
+
+
+@router.post("/jobs/{job_id}/match", response_model=JobMatchResultOut)
+async def jobs_match_one(job_id: int, payload: JobMatchRequest, db: Session = Depends(get_db)) -> JobMatchResultOut:
+    try:
+        return await match_job(db, job_id=job_id, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+
+@router.get("/jobs/{job_id}/match", response_model=JobMatchResultOut)
+async def jobs_match_get(job_id: int, force_refresh: bool = Query(default=False), use_ai: bool = Query(default=True), db: Session = Depends(get_db)) -> JobMatchResultOut:
+    try:
+        return await match_job(db, job_id=job_id, force_refresh=force_refresh, use_ai=use_ai)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+
+@router.post("/jobs/match/batch", response_model=JobMatchBatchResponse)
+async def jobs_match_batch(payload: JobMatchBatchRequest, db: Session = Depends(get_db)) -> JobMatchBatchResponse:
+    profile_fp, results, warnings = await match_jobs(db, job_ids=payload.job_ids, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
+    return JobMatchBatchResponse(profile_fingerprint=profile_fp, results=results, warnings=warnings)
 
 
 @router.get("/saved-searches", response_model=list[SavedSearchOut])
-def list_saved_searches(db: Session = Depends(get_db)) -> list[SavedSearchOut]:
+def saved_searches_list(db: Session = Depends(get_db)) -> list[SavedSearchOut]:
     rows = db.query(SavedSearch).order_by(SavedSearch.updated_at.desc(), SavedSearch.id.desc()).all()
     return [_to_saved_out(r) for r in rows]
 
 
 @router.post("/saved-searches", response_model=SavedSearchOut)
-def create_saved_search(payload: SavedSearchIn, db: Session = Depends(get_db)) -> SavedSearchOut:
-    row = SavedSearch(
-        name=(payload.name or payload.query or "Saved search")[:200],
-        query=(payload.query or "intern")[:200],
-        filters_json=json.dumps(payload.filters or {}, ensure_ascii=False),
-    )
-    db.add(row); db.commit(); db.refresh(row)
+def saved_searches_create(payload: SavedSearchIn, db: Session = Depends(get_db)) -> SavedSearchOut:
+    row = SavedSearch(name=payload.name.strip(), query=payload.query.strip(), filters_json=json.dumps(payload.filters or {}))
+    db.add(row)
+    db.commit()
+    db.refresh(row)
     return _to_saved_out(row)
 
 
 @router.put("/saved-searches/{search_id}", response_model=SavedSearchOut)
-def update_saved_search(search_id: int, payload: SavedSearchIn, db: Session = Depends(get_db)) -> SavedSearchOut:
+def saved_searches_update(search_id: int, payload: SavedSearchIn, db: Session = Depends(get_db)) -> SavedSearchOut:
     row = db.get(SavedSearch, search_id)
     if not row:
         raise HTTPException(status_code=404, detail="Saved search not found")
-    row.name = (payload.name or row.name)[:200]
-    row.query = (payload.query or row.query)[:200]
-    row.filters_json = json.dumps(payload.filters or {}, ensure_ascii=False)
+    row.name = payload.name.strip()
+    row.query = payload.query.strip()
+    row.filters_json = json.dumps(payload.filters or {})
     row.updated_at = utcnow()
-    db.add(row); db.commit(); db.refresh(row)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
     return _to_saved_out(row)
 
 
 @router.delete("/saved-searches/{search_id}")
-def delete_saved_search(search_id: int, db: Session = Depends(get_db)) -> dict:
+def saved_searches_delete(search_id: int, db: Session = Depends(get_db)) -> dict:
     row = db.get(SavedSearch, search_id)
     if not row:
         raise HTTPException(status_code=404, detail="Saved search not found")
-    db.delete(row); db.commit()
+    db.delete(row)
+    db.commit()
     return {"ok": True}

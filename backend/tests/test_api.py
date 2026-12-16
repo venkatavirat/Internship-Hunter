@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,12 +10,13 @@ os.environ["DATABASE_URL"] = "sqlite:///./test_internship_hunter.db"
 Path("./test_internship_hunter.db").unlink(missing_ok=True)
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import make_url
 
 import app.db as db_module
 from app.db import _configured_database_url, _normalize_db_url, configure_engine, init_db
 from app.main import app
-from app.models.schemas import AnalyzeResponse, ResumeAssistResponse
+from app.models.schemas import AnalyzeResponse, ResumeAssistResponse, ResumeVersionOut, SkillGapItem, SuitabilityResult
 from app.services import ai_policy, ai_service, ai_usage, job_service
 from app.services.ai_errors import AIFreePolicyError
 
@@ -22,6 +24,33 @@ from app.services.ai_errors import AIFreePolicyError
 configure_engine(os.environ["DATABASE_URL"])
 init_db()
 client = TestClient(app)
+
+
+def test_restored_schema_contracts_keep_feature_one_and_two_fields_and_validation():
+    version = ResumeVersionOut(
+        id=1,
+        profile_id=1,
+        kind="uploaded",
+        label="Master resume",
+        source_filename="resume.txt",
+        resume_text="Python developer",
+    )
+    assert version.profile_id == 1
+    assert version.kind == "uploaded"
+
+    try:
+        SuitabilityResult(score=101)
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("Suitability scores must remain bounded to 0-100.")
+
+    try:
+        SkillGapItem(skill="Python", status="unknown")
+    except ValidationError:
+        pass
+    else:
+        raise AssertionError("Skill gap status must remain within its documented values.")
 
 
 def test_database_url_prefers_explicit_value_then_pooled_postgres():
@@ -568,7 +597,15 @@ def test_openrouter_catalog_rejects_non_free(monkeypatch):
         ai_openrouter_catalog_ttl_seconds=3600,
         openrouter_free_models="meta/muse-ember-1.1:free",
     )
-    ai_policy._OPENROUTER_CATALOG = {"fetched_at": 10**12, "models": {"meta/muse-ember-1.1:free": {"id":"meta/muse-ember-1.1:free","pricing":{"prompt":"0","completion":"0"},"supported_parameters":["structured_outputs"]}}}
+    monkeypatch.setitem(
+        ai_policy._openrouter_catalog_cache,
+        settings.openrouter_base_url,
+        (
+            time.monotonic(),
+            {"meta/muse-ember-1.1:free"},
+            "not listed as a zero-priced structured-output free model",
+        ),
+    )
     ok, _ = asyncio.run(ai_policy.verify_openrouter_model("meta/muse-ember-1.1:free", settings))
     assert ok is True
     bad, reason = asyncio.run(ai_policy.verify_openrouter_model("openai/gpt-4o", settings))

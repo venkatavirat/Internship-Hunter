@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, AuthRequiredError, clearApiCredentials, setApiCredentials } from '../api.js'
 
 const emptyProfile = {
@@ -72,6 +72,11 @@ export function useDashboardState(setTab) {
   const [jobTotal, setJobTotal] = useState(0)
   const [savedSearches, setSavedSearches] = useState([])
   const [selectedJob, setSelectedJob] = useState(null)
+  const [matchResults, setMatchResults] = useState({})
+  const [matchLoadingIds, setMatchLoadingIds] = useState({})
+  const [matchErrors, setMatchErrors] = useState({})
+  const [batchMatching, setBatchMatching] = useState(false)
+  const matchRequestVersionRef = useRef(0)
 
   const [jdText, setJdText] = useState('')
   const [analyzeResume, setAnalyzeResume] = useState('')
@@ -177,6 +182,9 @@ export function useDashboardState(setTab) {
       const data = await api.getProfile()
       const form = profileToForm(data)
       setProfile(form)
+      matchRequestVersionRef.current += 1
+      setMatchResults({})
+      setMatchErrors({})
       setAnalyzeResume(form.resume_text)
       setAnalyzeSkills(form.skills)
       setAnalyzeInterests(form.interests)
@@ -258,6 +266,11 @@ export function useDashboardState(setTab) {
       const saved = await api.saveProfile(profile)
       const form = profileToForm(saved)
       setProfile(form)
+      matchRequestVersionRef.current += 1
+      setMatchResults({})
+      setMatchErrors({})
+      setMatchLoadingIds({})
+      setBatchMatching(false)
       setProfileMsg('Profile saved locally.')
       if (!analyzeResume) setAnalyzeResume(form.resume_text)
       if (!analyzeSkills) setAnalyzeSkills(form.skills)
@@ -270,7 +283,90 @@ export function useDashboardState(setTab) {
     }
   }
 
+  function matchJobKey(job) {
+    return String(job?.db_id || job?.id || '')
+  }
 
+  async function onMatchJob(job, forceRefresh = false) {
+    const key = matchJobKey(job)
+    const dbId = job?.db_id
+    if (!key || !dbId) {
+      setMatchErrors((prev) => ({ ...prev, [key]: 'This job is not persisted yet. Run discovery again before matching.' }))
+      return
+    }
+    const requestVersion = matchRequestVersionRef.current
+    setMatchLoadingIds((prev) => ({ ...prev, [key]: true }))
+    setMatchErrors((prev) => ({ ...prev, [key]: '' }))
+    try {
+      const result = await api.matchJob(dbId, { force_refresh: forceRefresh, use_ai: true })
+      if (requestVersion === matchRequestVersionRef.current) {
+        setMatchResults((prev) => ({ ...prev, [key]: result }))
+      }
+    } catch (error) {
+      if (requestVersion === matchRequestVersionRef.current) {
+        handleApiError(error, (message) => setMatchErrors((prev) => ({ ...prev, [key]: message })))
+      }
+    } finally {
+      if (requestVersion === matchRequestVersionRef.current) {
+        setMatchLoadingIds((prev) => ({ ...prev, [key]: false }))
+      }
+    }
+  }
+
+  async function onMatchVisibleJobs(forceRefresh = false) {
+    const ids = [...new Set(jobs.map((job) => job.db_id).filter(Boolean))]
+    if (ids.length === 0) {
+      setMatchErrors((prev) => ({ ...prev, visible: 'No persisted visible jobs to match.' }))
+      return
+    }
+    const requestVersion = matchRequestVersionRef.current
+    setBatchMatching(true)
+    setMatchErrors((prev) => ({ ...prev, visible: '' }))
+    try {
+      const data = await api.matchJobsBatch({ job_ids: ids, force_refresh: forceRefresh, use_ai: true })
+      if (requestVersion !== matchRequestVersionRef.current) return
+      setMatchResults((prev) => {
+        const next = { ...prev }
+        for (const result of data.results || []) {
+          next[String(result.job_id)] = result
+        }
+        return next
+      })
+      setMatchErrors((prev) => ({
+        ...prev,
+        visible: data.warnings?.length ? data.warnings.join(' ') : '',
+      }))
+    } catch (error) {
+      if (requestVersion === matchRequestVersionRef.current) {
+        handleApiError(error, (message) => setMatchErrors((prev) => ({ ...prev, visible: message })))
+      }
+    } finally {
+      if (requestVersion === matchRequestVersionRef.current) setBatchMatching(false)
+    }
+  }
+
+  async function loadPersistedMatches(visibleJobs) {
+    const ids = [...new Set((visibleJobs || []).map((job) => job.db_id).filter(Boolean))]
+    if (ids.length === 0) return
+    const requestVersion = matchRequestVersionRef.current
+    try {
+      const data = await api.matchJobsBatch({ job_ids: ids, force_refresh: false, use_ai: false })
+      if (requestVersion !== matchRequestVersionRef.current) return
+      setMatchResults((prev) => {
+        const next = { ...prev }
+        for (const result of data.results || []) next[String(result.job_id)] = result
+        return next
+      })
+      setMatchErrors((prev) => ({
+        ...prev,
+        visible: data.warnings?.length ? data.warnings.join(' ') : '',
+      }))
+    } catch (error) {
+      if (requestVersion === matchRequestVersionRef.current) {
+        handleApiError(error, (message) => setMatchErrors((prev) => ({ ...prev, visible: message })))
+      }
+    }
+  }
 
   async function onSearch(event, overrides = {}) {
     event?.preventDefault?.()
@@ -286,7 +382,9 @@ export function useDashboardState(setTab) {
     setJobWarnings([])
     try {
       const data = await api.searchJobs(q, { ...filters, page: nextPage, limit: 20, discover: overrides.discover ?? true })
-      setJobs(data.results || [])
+      const visibleJobs = data.results || []
+      setJobs(visibleJobs)
+      void loadPersistedMatches(visibleJobs)
       setJobsSearched(data.query || q)
       setJobWarnings(data.warnings || [])
       setJobTotal(data.total || 0)
@@ -678,6 +776,7 @@ export function useDashboardState(setTab) {
     authRequired, authUser, setAuthUser, authPass, setAuthPass, authError, authLoading, onSubmitAuth,
     profile, setProfile, profileMsg, profileErr, profileSaving, onSaveProfile,
     query, setQuery, jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, savingJobId, onSearch, prepareJobAnalysis, saveJob,
+    matchResults, matchLoadingIds, matchErrors, batchMatching, matchJobKey, onMatchJob, onMatchVisibleJobs,
     jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, loadSavedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch, selectedJob, setSelectedJob, openJobDetails,
     jdText, setJdText, analyzeResume, setAnalyzeResume, analyzeSkills, setAnalyzeSkills, analyzeInterests, setAnalyzeInterests,
     analysis, analyzeLoading, analyzeErr, onAnalyze, saveAnalysisToTracker,

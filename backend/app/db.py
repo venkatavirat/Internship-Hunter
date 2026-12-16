@@ -1,10 +1,14 @@
 from collections.abc import Generator
+import logging
 from pathlib import Path
 
-from sqlalchemy import create_engine, make_url
+from sqlalchemy import create_engine, inspect, make_url
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class Base(DeclarativeBase):
@@ -110,6 +114,46 @@ def _ensure_sqlite_columns() -> None:
                 pass
 
 
+def _ensure_match_result_schema(target_engine=None) -> None:
+    """Apply additive cache-schema changes on SQLite and PostgreSQL."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    if not inspector.has_table("match_results"):
+        return
+
+    column_names = {column["name"] for column in inspector.get_columns("match_results")}
+    if "algorithm_version" not in column_names:
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql(
+                "ALTER TABLE match_results ADD COLUMN algorithm_version "
+                "VARCHAR(30) NOT NULL DEFAULT 'deterministic_v1'"
+            )
+        inspector = inspect(target_engine)
+
+    unique_names = {
+        constraint.get("name")
+        for constraint in inspector.get_unique_constraints("match_results")
+    }
+    unique_names.update(
+        index.get("name")
+        for index in inspector.get_indexes("match_results")
+        if index.get("unique")
+    )
+    index_name = "uq_match_result_cache_key"
+    if index_name not in unique_names:
+        try:
+            with target_engine.begin() as conn:
+                conn.exec_driver_sql(
+                    "CREATE UNIQUE INDEX uq_match_result_cache_key "
+                    "ON match_results "
+                    "(job_id, profile_fingerprint, job_fingerprint, algorithm_version)"
+                )
+        except IntegrityError:
+            logger.warning(
+                "Could not enforce unique match cache key because legacy duplicate rows exist."
+            )
+
+
 def init_db() -> None:
     if not get_settings().db_auto_create:
         return
@@ -118,3 +162,4 @@ def init_db() -> None:
 
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
+    _ensure_match_result_schema()

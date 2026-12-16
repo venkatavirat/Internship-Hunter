@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
@@ -235,3 +235,21 @@ class AICacheEntry(Base):
     hit_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+class MatchResult(Base):
+    __tablename__ = "match_results"
+    __table_args__ = (UniqueConstraint("job_id", "profile_fingerprint", "job_fingerprint", "algorithm_version", name="uq_match_result_cache_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    job_id: Mapped[int] = mapped_column(Integer, index=True)
+    profile_fingerprint: Mapped[str] = mapped_column(String(64), index=True, default="")
+    job_fingerprint: Mapped[str] = mapped_column(String(64), index=True, default="")
+    overall_score: Mapped[int] = mapped_column(Integer, default=0)
+    match_category: Mapped[str] = mapped_column(String(50), default="")
+    confidence_label: Mapped[str] = mapped_column(String(30), default="")
+    confidence_overall: Mapped[float] = mapped_column(Float, default=0.0)
+    ai_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    ai_status: Mapped[str] = mapped_column(String(50), default="not_requested")
+    algorithm_version: Mapped[str] = mapped_column(String(30), default="deterministic_v1", index=True)
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

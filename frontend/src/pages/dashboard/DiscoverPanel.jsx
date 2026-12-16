@@ -6,6 +6,7 @@ export default function DiscoverPanel({ state }) {
   const {
     query, setQuery, jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, savingJobId,
     onSearch, prepareJobAnalysis, saveJob,
+    matchResults, matchLoadingIds, matchErrors, batchMatching, matchJobKey, onMatchJob, onMatchVisibleJobs,
     jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch, selectedJob, openJobDetails, setSelectedJob,
   } = state
 
@@ -39,8 +40,8 @@ export default function DiscoverPanel({ state }) {
             <option value="">All sources</option><option value="remotive">Remotive</option><option value="arbeitnow">Arbeitnow</option><option value="jobicy">Jobicy</option>
           </select>
         </div>
-        <div className="field"><label>Work mode</label>
-          <select value={jobFilters.work_mode} onChange={(e)=>updateFilter('work_mode', e.target.value)}>
+        <div className="field"><label htmlFor="work-mode-filter">Work mode</label>
+          <select id="work-mode-filter" value={jobFilters.work_mode} onChange={(e)=>updateFilter('work_mode', e.target.value)}>
             <option value="">Any</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option><option value="onsite">On-site</option><option value="unknown">Unknown</option>
           </select>
         </div>
@@ -61,6 +62,14 @@ export default function DiscoverPanel({ state }) {
 
       <ErrorMsg error={jobsErr} />
       {jobWarnings.length > 0 && <InfoMsg>{jobWarnings.join(' ')}</InfoMsg>}
+      {jobs.length > 0 && (
+        <div className="btn-row" style={{ marginTop: 10 }}>
+          <button className="btn btn-primary btn-sm" type="button" disabled={batchMatching} onClick={() => onMatchVisibleJobs(false)}>
+            {batchMatching ? 'Matching visible jobs...' : 'Match visible jobs'}
+          </button>
+          {matchErrors.visible && <span className="small" style={{ color: 'var(--danger, #b42318)' }}>{matchErrors.visible}</span>}
+        </div>
+      )}
 
       {savedSearches?.length > 0 && (
         <div style={{ marginTop: 10 }}>
@@ -106,6 +115,59 @@ export default function DiscoverPanel({ state }) {
                 <button className="btn btn-secondary btn-sm" type="button" onClick={() => saveJob(job)} disabled={savingJobId === job.id}>{savingJobId === job.id ? 'Saving...' : 'Save to tracker'}</button>
                 {(job.application_url || job.url) && <a className="btn btn-quiet btn-sm" href={job.application_url || job.url} target="_blank" rel="noreferrer">Open posting <ArrowSquareOut size={16} aria-hidden="true" /></a>}
               </div>
+              {(() => {
+                const key = matchJobKey(job)
+                const match = matchResults[key]
+                const loading = matchLoadingIds[key]
+                const error = matchErrors[key]
+                return (
+                  <div className="match-panel" style={{ marginTop: 10, borderTop: '1px solid var(--border, #ddd)', paddingTop: 10 }}>
+                    <div className="btn-row">
+                      <button className="btn btn-primary btn-sm" type="button" disabled={loading || !job.db_id} onClick={() => onMatchJob(job, false)}>
+                        {loading ? 'Matching...' : match ? 'Match again' : 'Match job'}
+                      </button>
+                      {match && (
+                        <button className="btn btn-secondary btn-sm" type="button" disabled={loading} onClick={() => onMatchJob(job, true)}>Refresh match</button>
+                      )}
+                    </div>
+                    {error && <ErrorMsg error={error} />}
+                    {match && (
+                      <div style={{ marginTop: 8 }}>
+                        <div className="btn-row" style={{ alignItems: 'center' }}>
+                          <strong style={{ fontSize: 18 }}>{match.overall_score}/100</strong>
+                          <span className="chip">{String(match.match_category || '').replaceAll('_', ' ')}</span>
+                          {match.cached && <span className="caption-3 muted">Cached</span>}
+                          <span className="caption-3 muted">{match.ai_used ? 'AI-enhanced explanation' : 'Deterministic-only'}</span>
+                        </div>
+                        {match.ai_status === 'unavailable' && <InfoMsg>{match.ai_note || 'AI unavailable; deterministic matching remains active.'}</InfoMsg>}
+                        {match.match_category === 'insufficient_data' && <InfoMsg>Insufficient profile data. Add skills, education, projects, experience, location, or resume text for a stronger match.</InfoMsg>}
+                        <p className="body-6" style={{ marginTop: 8 }}>{match.explanation}</p>
+                        <div className="grid-2" style={{ gap: 8 }}>
+                          <div><strong className="small">Matched skills</strong><p className="small">{match.matching_skills?.length ? match.matching_skills.join(', ') : 'None identified'}</p></div>
+                          <div><strong className="small">Missing required skills</strong><p className="small">{match.missing_required_skills?.length ? match.missing_required_skills.join(', ') : 'None identified'}</p></div>
+                          <div><strong className="small">Missing preferred skills</strong><p className="small">{match.missing_preferred_skills?.length ? match.missing_preferred_skills.join(', ') : 'None identified'}</p></div>
+                          <div><strong className="small">Relevant projects</strong><p className="small">{match.relevant_projects?.length ? match.relevant_projects.join('; ') : 'No clear project evidence'}</p></div>
+                          <div><strong className="small">Relevant experience</strong><p className="small">{match.relevant_experience?.length ? match.relevant_experience.join('; ') : 'No clear experience evidence'}</p></div>
+                          <div><strong className="small">Eligibility concerns</strong><p className="small">{match.eligibility_concerns?.length ? match.eligibility_concerns.join('; ') : 'No explicit concerns detected; verify the original posting.'}</p></div>
+                        </div>
+                        <p className="small muted">Confidence: {match.confidence?.label || 'low'} ({Math.round((match.confidence?.overall || 0) * 100)}%). Profile completeness: {Math.round((match.confidence?.profile_completeness || 0) * 100)}%; job completeness: {Math.round((match.confidence?.job_completeness || 0) * 100)}%.</p>
+                        <details style={{ marginTop: 6 }}>
+                          <summary>Score breakdown</summary>
+                          <div style={{ marginTop: 6 }}>
+                            {(match.score_breakdown || []).map((component) => (
+                              <div key={component.key} className="small" style={{ marginBottom: 6 }}>
+                                <strong>{component.label}: {component.points_earned}/{component.points_possible} pts</strong>
+                                <span className="muted"> ({component.status})</span>
+                                {component.notes?.length > 0 && <div>{component.notes.join(' ')}</div>}
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             </article>
           ))}
         </div>
