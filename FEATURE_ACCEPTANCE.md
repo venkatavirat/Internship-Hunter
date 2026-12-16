@@ -13,6 +13,25 @@ Acceptance is based on recorded evidence. Local mock-based checks do not prove l
 | 5. Automation & scheduling | **COMPLETE / ACCEPTED (LOCAL)** | Safe discovery/evaluation, human-review queue, guarded scheduling, and stop/pause behavior passed backend and mocked-browser checks. Hosted scheduled execution remains unverified. |
 | 6. Final integration, reliability & production readiness | **COMPLETE / ACCEPTED (LOCAL)** | User-approved integration scope completed and full local regression suites passed. Production, live providers, and live PostgreSQL migration remain unverified. |
 
+## Internship Hunter 2.0 redesign — current implementation
+
+**Status: IMPLEMENTATION IN PROGRESS / LOCALLY VERIFIED PARTIALLY.**
+
+Verified locally:
+
+- Backend pytest: **62 passed**.
+- Frontend ESLint: **passed**.
+- Frontend production build: **passed**.
+- Python compileall: **passed**.
+- Dynamic discovery has no initial role default; the search field is empty and custom text is supported.
+- Public-source orchestration uses independent Remotive, Arbeitnow, and Jobicy adapters with timeout, status, partial-failure, dedupe, and refresh-cooldown behavior.
+- Source, location, country, skills, work mode, employment type, sort, and expired-listing controls are implemented.
+
+Not rerun in this redesign phase:
+
+- Existing Playwright suites were deliberately left unchanged and not executed, following the latest implementation-phase testing instruction.
+- Live source calls, live AI providers, live PostgreSQL migration, hosted Actions, and production deployment are not certified.
+
 ## Feature 1 — Resume and candidate profile system
 
 **Status: COMPLETE / ACCEPTED (LOCAL).** The browser-to-local-API integration test uploaded generated, valid PDF and DOCX resume fixtures; displayed extracted fields; applied fields to the profile; saved and reloaded the profile; saved and compared resume versions; and downloaded PDF and DOCX files. Backend tests verify extracted PDF text, stored source filenames, and download document content.

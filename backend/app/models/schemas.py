@@ -128,6 +128,15 @@ class JobOut(BaseModel):
     id: str = ""
     db_id: int | None = None
     is_expired: bool = False
+    freshness: Literal["freshly_fetched", "previously_stored", "expired"] = "previously_stored"
+
+
+class JobSourceStatusOut(BaseModel):
+    source: str
+    status: Literal["available", "partial", "unavailable", "cached", "not_requested", "unknown"] = "unknown"
+    result_count: int = 0
+    checked_at: str = ""
+    warning: str = ""
 
 
 class JobSearchResponse(BaseModel):
@@ -140,6 +149,7 @@ class JobSearchResponse(BaseModel):
     limit: int = 20
     page_size: int = 20
     filters_applied: dict[str, Any] = Field(default_factory=dict)
+    source_statuses: list[JobSourceStatusOut] = Field(default_factory=list)
     provider_used: str = ""
     usage: AIUsageSummary = Field(default_factory=AIUsageSummary)
     warning: str = ""
@@ -147,7 +157,7 @@ class JobSearchResponse(BaseModel):
 
 class SavedSearchIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    query: str = Field(default="intern", min_length=1, max_length=100)
+    query: str = Field(default="", max_length=100)
     filters: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -493,7 +503,7 @@ class AutomationStatusOut(BaseModel):
 
 
 class AutomationRunRequest(BaseModel):
-    query: str = Field(default="software engineering intern", min_length=1, max_length=100)
+    query: str = Field(default="", max_length=100)
     limit: int = Field(default=10, ge=1, le=20)
 
 

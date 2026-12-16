@@ -1,36 +1,20 @@
-import hashlib
+import asyncio
+from datetime import datetime, timedelta, timezone
+import logging
 import re
 from typing import Any
 
 import httpx
-from sqlalchemy import func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session
 
-from ..models.db_models import JobListing, utcnow
-from ..models.schemas import JobOut
+from ..models.db_models import JobListing, JobSourceState, utcnow
+from ..models.schemas import JobOut, JobSourceStatusOut
+from .job_sources import JobSearchParams, SOURCES, SourceSearchResult, SourceStatus
+from .job_sources.common import normalize_url, query_matches
 
-REMOTIVE_URL = "https://remotive.com/api/remote-jobs"
-ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
-JOBICY_URL = "https://jobicy.com/api/v2/remote-jobs"
-USER_AGENT = "InternshipHunter/1.0 (+local student project)"
-
-COUNTRY_HINTS = {
-    "india": "India", "united states": "United States", "usa": "United States", "us": "United States",
-    "uk": "United Kingdom", "united kingdom": "United Kingdom", "canada": "Canada", "germany": "Germany",
-    "australia": "Australia", "singapore": "Singapore", "ireland": "Ireland", "france": "France",
-}
-
-
-def _clean_text(value: str | None) -> str:
-    if not value:
-        return ""
-    text = re.sub(r"<[^>]+>", " ", str(value))
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _id_for(source: str, *parts: str) -> str:
-    raw = "|".join([source, *parts])
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+logger = logging.getLogger(__name__)
+USER_AGENT = "InternshipHunter/2.0 (+https://github.com/venkatavirat/Internship-Hunter)"
 
 
 def _norm(text: str) -> str:
@@ -38,102 +22,19 @@ def _norm(text: str) -> str:
 
 
 def _normalize_url(url: str) -> str:
-    u = (url or "").strip()
-    if not u:
-        return ""
-    u = re.sub(r"#.*$", "", u)
-    u = re.sub(r"[?&](utm_[^=&]+|ref=[^=&]+|fbclid=[^=&]+)=[^&]*", "", u)
-    u = re.sub(r"[?&]$", "", u)
-    return u.rstrip("/")
+    return normalize_url(url)
 
 
 def job_dedupe_key(source: str, title: str, company: str, url: str) -> str:
-    norm_url = _normalize_url(url)
-    if norm_url:
-        return f"url::{norm_url.lower()}"
+    normalized_url = normalize_url(url)
+    if normalized_url:
+        return f"url::{normalized_url.casefold()}"
     return f"tc::{_norm(title)}::{_norm(company)}::{_norm(source)}"
 
 
-def _infer_work_mode(*parts: str) -> str:
-    text = " ".join(p for p in parts if p).lower()
-    if "hybrid" in text:
-        return "hybrid"
-    if "remote" in text or "work from home" in text or "anywhere" in text or "worldwide" in text:
-        return "remote"
-    if "on-site" in text or "onsite" in text or "in office" in text:
-        return "onsite"
-    return "unknown"
-
-
-def _infer_country(location: str) -> str:
-    low = (location or "").lower()
-    for hint, name in COUNTRY_HINTS.items():
-        if re.search(rf"\b{re.escape(hint)}\b", low):
-            return name
-    if "," in (location or ""):
-        tail = location.split(",")[-1].strip()
-        if 2 <= len(tail) <= 40 and not any(ch.isdigit() for ch in tail):
-            return tail
-    return ""
-
-
-def _infer_category(title: str, tags: list[str], job_type: str) -> str:
-    text = f"{title} {' '.join(tags)} {job_type}".lower()
-    if "intern" in text:
-        return "internship"
-    if "junior" in text or "entry" in text or "graduate" in text:
-        return "entry_level"
-    return "job"
-
-
-def _extract_skills(tags: list[str], description: str) -> list[str]:
-    skills: list[str] = []
-    seen: set[str] = set()
-    for t in tags:
-        tt = str(t).strip()
-        if tt and tt.lower() not in seen:
-            seen.add(tt.lower()); skills.append(tt[:60])
-    for token in ["python", "java", "javascript", "typescript", "react", "node", "sql", "aws", "docker", "git", "excel", "figma"]:
-        if re.search(rf"\b{re.escape(token)}\b", (description or "").lower()) and token not in seen:
-            seen.add(token); skills.append(token)
-    return skills[:15]
-
-
-def _salary_text(*values: Any) -> str:
-    for v in values:
-        if v is None:
-            continue
-        if isinstance(v, (int, float)) and v > 0:
-            return str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
-        s = str(v).strip()
-        if s and s.lower() not in {"0", "none", "null", "nan"}:
-            return s[:120]
-    return ""
-
-
-def _parse_dt(value: str | None) -> str:
-    if not value:
-        return ""
-    return str(value).strip()[:100]
-
-
-def _query_matches(query: str, haystack: str) -> bool:
-    q = (query or "").strip().lower()
-    if not q:
-        return True
-    terms = [t for t in re.split(r"\s+", q) if t]
-    if not terms:
-        return True
-    if any(t in haystack for t in terms):
-        return True
-    if "intern" in q and "intern" in haystack:
-        return True
-    return False
-
-
-def _job_to_out(job: JobListing) -> JobOut:
-    tags = [t.strip() for t in (job.tags or "").split(",") if t.strip()]
-    skills = [s.strip() for s in (job.required_skills or "").split(",") if s.strip()]
+def _job_to_out(job: JobListing, freshness: str = "previously_stored") -> JobOut:
+    tags = [value.strip() for value in (job.tags or "").split(",") if value.strip()]
+    skills = [value.strip() for value in (job.required_skills or "").split(",") if value.strip()]
     return JobOut(
         id=job.external_id or str(job.id),
         db_id=job.id,
@@ -155,155 +56,217 @@ def _job_to_out(job: JobListing) -> JobOut:
         is_expired=bool(job.is_expired),
         job_type=job.job_type or "",
         category=job.category or "",
+        freshness="expired" if job.is_expired else freshness,
     )
 
 
-def _normalize_remotive(item: dict[str, Any], query: str) -> dict[str, Any] | None:
-    title = str(item.get("title") or "")
-    company = str(item.get("company_name") or "")
-    desc = _clean_text(item.get("description"))
-    location = str(item.get("candidate_required_location") or "Remote")
-    tags = [str(t) for t in (item.get("tags") or [])][:12]
-    hay = f"{title} {company} {desc} {location} {' '.join(tags)}".lower()
-    if not _query_matches(query, hay):
+def _utc_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _source_age_seconds(value: datetime | None, now: datetime) -> float | None:
+    if value is None:
         return None
-    url = _normalize_url(str(item.get("url") or ""))
-    job_type = str(item.get("job_type") or "")
-    return {
-        "external_id": _id_for("remotive", str(item.get("id") or ""), title, company),
-        "source": "remotive", "title": title, "company": company, "location": location,
-        "country": _infer_country(location), "work_mode": _infer_work_mode(location, job_type, desc),
-        "url": url, "application_url": url, "description": desc[:4000], "tags": tags,
-        "required_skills": _extract_skills(tags, desc), "salary_text": _salary_text(item.get("salary")),
-        "posted_at": _parse_dt(str(item.get("publication_date") or "")), "job_type": job_type,
-        "category": _infer_category(title, tags, job_type),
+    return (_utc_datetime(now) - _utc_datetime(value)).total_seconds()
+
+
+def _status_from_state(source: str, state: JobSourceState | None, *, cached: bool = False) -> JobSourceStatusOut:
+    if state is None:
+        return JobSourceStatusOut(source=source, status="unknown")
+    successful = state.status in {"available", "partial"} and state.last_success_at is not None
+    status = "cached" if cached and successful else state.status
+    checked_at = state.last_success_at or state.last_attempt_at
+    return JobSourceStatusOut(
+        source=source,
+        status=status if status in {"available", "partial", "unavailable", "cached"} else "unknown",
+        result_count=state.result_count,
+        checked_at=checked_at.isoformat() if checked_at else "",
+        warning=state.warning or "",
+    )
+
+
+async def _search_source(adapter, client: httpx.AsyncClient, params: JobSearchParams) -> SourceSearchResult:
+    try:
+        result = await adapter.search(client, params)
+    except Exception as error:
+        logger.exception("Job source adapter failed: %s", adapter.name)
+        warning = f"{adapter.name} failed unexpectedly ({type(error).__name__}); saved listings are still available."
+        return SourceSearchResult(
+            status=SourceStatus(adapter.name, "unavailable", warning=warning),
+        )
+    if result.status is None:
+        message = f"{adapter.name} returned no source status."
+        logger.error("%s", message)
+        return SourceSearchResult(status=SourceStatus(adapter.name, "unavailable", warning=message))
+    return result
+
+
+def _filter_and_rank(jobs: list[dict[str, Any]], query: str, limit: int) -> list[dict[str, Any]]:
+    matched = [
+        job for job in jobs
+        if query_matches(
+            query,
+            " ".join(
+                str(job.get(key) or "")
+                for key in ("title", "company", "description", "location", "country", "source")
+            ) + " " + " ".join(job.get("tags") or []),
+        )
+    ]
+
+    def relevance(job: dict[str, Any]) -> int:
+        terms = [term for term in re.split(r"\s+", query.casefold().strip()) if term]
+        title = str(job.get("title") or "").casefold()
+        tags = " ".join(job.get("tags") or []).casefold()
+        description = str(job.get("description") or "").casefold()
+        return sum(
+            (8 if term in title else 0)
+            + (3 if term in tags else 0)
+            + (1 if term in description else 0)
+            for term in terms
+        )
+
+    matched.sort(key=lambda job: str(job.get("posted_at") or ""), reverse=True)
+    matched.sort(key=relevance, reverse=True)
+    return matched[: max(1, min(limit, 100))]
+
+
+async def _fetch_normalized_with_status(
+    *,
+    query: str,
+    limit: int,
+    location: str = "",
+    country: str = "",
+    source: str = "",
+    db: Session | None = None,
+) -> tuple[list[dict[str, Any]], list[str], list[JobSourceStatusOut], set[str]]:
+    params = JobSearchParams(
+        query=query.strip(),
+        location=location.strip(),
+        country=country.strip(),
+        limit=limit,
+    )
+    selected_sources = [adapter for adapter in SOURCES if not source or adapter.name == source]
+    source_statuses: dict[str, JobSourceStatusOut] = {
+        adapter.name: JobSourceStatusOut(source=adapter.name, status="not_requested")
+        for adapter in SOURCES
     }
+    results_to_fetch = []
+    now = utcnow()
 
+    for adapter in selected_sources:
+        state = db.get(JobSourceState, adapter.name) if db is not None else None
+        age = _source_age_seconds(state.last_attempt_at, now) if state else None
+        if (
+            db is not None
+            and state is not None
+            and state.status in {"available", "partial"}
+            and age is not None
+            and age < adapter.refresh_after_seconds
+        ):
+            previous = _status_from_state(adapter.name, state, cached=True)
+            source_statuses[adapter.name] = previous
+            continue
+        results_to_fetch.append(adapter)
 
-def _normalize_arbeitnow(item: dict[str, Any], query: str) -> dict[str, Any] | None:
-    title = str(item.get("title") or "")
-    company = str(item.get("company_name") or "")
-    desc = _clean_text(item.get("description"))
-    location = str(item.get("location") or "")
-    remote = item.get("remote")
-    if remote and not location:
-        location = "Remote"
-    tags = [str(t) for t in (item.get("tags") or [])][:12]
-    hay = f"{title} {company} {desc} {location} {' '.join(tags)}".lower()
-    if not _query_matches(query, hay):
-        return None
-    url = _normalize_url(str(item.get("url") or ""))
-    job_type = str((item.get("job_types") or [""])[0] if item.get("job_types") else "")
-    return {
-        "external_id": _id_for("arbeitnow", str(item.get("slug") or ""), title, company),
-        "source": "arbeitnow", "title": title, "company": company, "location": location or ("Remote" if remote else ""),
-        "country": _infer_country(location), "work_mode": _infer_work_mode(location, "remote" if remote else "", desc),
-        "url": url, "application_url": url, "description": desc[:4000], "tags": tags,
-        "required_skills": _extract_skills(tags, desc), "salary_text": "",
-        "posted_at": _parse_dt(str(item.get("created_at") or "")), "job_type": job_type,
-        "category": _infer_category(title, tags, job_type),
-    }
+    fetched_jobs: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0),
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    ) as client:
+        results = await asyncio.gather(
+            *(_search_source(adapter, client, params) for adapter in results_to_fetch)
+        )
 
-
-def _normalize_jobicy(item: dict[str, Any], query: str) -> dict[str, Any] | None:
-    title = str(item.get("jobTitle") or item.get("title") or "")
-    company = str(item.get("companyName") or item.get("company") or "")
-    desc = _clean_text(item.get("jobDescription") or item.get("description"))
-    location = str(item.get("jobGeo") or item.get("location") or "Remote")
-    tags_raw = item.get("jobIndustry")
-    tags = [str(t) for t in (tags_raw or [])][:8] if isinstance(tags_raw, list) else []
-    job_type = str(item.get("jobType") or "")
-    hay = f"{title} {company} {desc} {location} {' '.join(tags)} {job_type}".lower()
-    if not _query_matches(query, hay):
-        return None
-    url = _normalize_url(str(item.get("url") or item.get("jobUrl") or ""))
-    return {
-        "external_id": _id_for("jobicy", str(item.get("id") or item.get("jobId") or ""), title, company),
-        "source": "jobicy", "title": title, "company": company, "location": location,
-        "country": _infer_country(location), "work_mode": _infer_work_mode(location, job_type, desc),
-        "url": url, "application_url": url, "description": desc[:4000], "tags": tags,
-        "required_skills": _extract_skills(tags, desc),
-        "salary_text": _salary_text(item.get("annualSalaryMin"), item.get("annualSalaryMax"), item.get("salaryCurrency")),
-        "posted_at": _parse_dt(str(item.get("pubDate") or item.get("publishedAt") or "")),
-        "job_type": job_type, "category": _infer_category(title, tags, job_type),
-    }
-
-
-def _score(job: dict[str, Any], query: str) -> int:
-    text = f"{job.get('title','')} {job.get('description','')} {' '.join(job.get('tags') or [])}".lower()
-    s = 0
-    if "intern" in text:
-        s += 5
-    for term in re.split(r"\s+", (query or "").lower()):
-        if term and term in text:
-            s += 1
-    return -s
-
-
-async def _fetch_normalized(*, query: str, limit: int) -> tuple[list[dict[str, Any]], list[str]]:
-    query = (query or "").strip()
-    raw: list[dict[str, Any]] = []
     warnings: list[str] = []
-    seen: set[str] = set()
+    fresh_dedupe_keys: set[str] = set()
+    for adapter, result in zip(results_to_fetch, results):
+        status = result.status
+        if status is None:
+            continue
+        source_statuses[adapter.name] = JobSourceStatusOut(
+            source=status.source,
+            status=status.status,
+            result_count=status.result_count,
+            checked_at=status.checked_at,
+            warning=status.warning,
+        )
+        if status.warning:
+            warnings.append(status.warning)
+        if status.status in {"available", "partial"}:
+            fetched_jobs.extend(result.jobs)
 
-    async with httpx.AsyncClient(timeout=20.0, headers={"User-Agent": USER_AGENT}) as client:
-        try:
-            r = await client.get(REMOTIVE_URL, params={"search": query or "intern", "limit": 50})
-            if r.status_code != 200:
-                warnings.append(f"Remotive returned HTTP {r.status_code}; results may be incomplete.")
-            else:
-                for item in (r.json().get("jobs") or [])[:100]:
-                    n = _normalize_remotive(item, query)
-                    if n:
-                        raw.append(n)
-        except Exception:
-            warnings.append("Remotive is temporarily unavailable; results may be incomplete.")
-        try:
-            r = await client.get(ARBEITNOW_URL)
-            if r.status_code != 200:
-                warnings.append(f"Arbeitnow returned HTTP {r.status_code}; results may be incomplete.")
-            else:
-                for item in (r.json().get("data") or [])[:200]:
-                    n = _normalize_arbeitnow(item, query)
-                    if n:
-                        raw.append(n)
-        except Exception:
-            warnings.append("Arbeitnow is temporarily unavailable; results may be incomplete.")
-        try:
-            params: dict[str, Any] = {"count": 50}
-            if query:
-                params["tag"] = query.split()[0][:30]
-            r = await client.get(JOBICY_URL, params=params)
-            if r.status_code == 200:
-                for item in (r.json().get("jobs") or [])[:100]:
-                    n = _normalize_jobicy(item, query)
-                    if n:
-                        raw.append(n)
-        except Exception:
-            pass
+        if db is not None:
+            state = db.get(JobSourceState, adapter.name)
+            if state is None:
+                state = JobSourceState(source=adapter.name)
+            state.last_attempt_at = now
+            state.status = status.status
+            state.result_count = status.result_count
+            state.warning = status.warning[:1000]
+            if status.status in {"available", "partial"}:
+                state.last_success_at = now
+            db.add(state)
 
     deduped: list[dict[str, Any]] = []
-    for job in raw:
-        key = job_dedupe_key(job.get("source",""), job.get("title",""), job.get("company",""), job.get("url",""))
+    seen: set[str] = set()
+    for job in fetched_jobs:
+        key = job_dedupe_key(
+            str(job.get("source") or ""),
+            str(job.get("title") or ""),
+            str(job.get("company") or ""),
+            str(job.get("url") or ""),
+        )
         if key in seen:
             continue
         seen.add(key)
         job["dedupe_key"] = key
         deduped.append(job)
-    deduped.sort(key=lambda j: _score(j, query))
-    return deduped[: max(1, min(limit, 50))], warnings
+        fresh_dedupe_keys.add(key)
+
+    return (
+        deduped,
+        warnings,
+        [source_statuses[adapter.name] for adapter in SOURCES],
+        fresh_dedupe_keys,
+    )
+
+
+async def _fetch_normalized(*, query: str, limit: int) -> tuple[list[dict[str, Any]], list[str]]:
+    """Compatibility wrapper used by callers that do not need source status."""
+    jobs, warnings, _statuses, _fresh_keys = await _fetch_normalized_with_status(
+        query=query,
+        limit=limit,
+    )
+    return _filter_and_rank(jobs, query, limit), warnings
 
 
 async def search_jobs_detailed(query: str, *, limit: int = 20) -> tuple[list[JobOut], list[str]]:
-    """Backward-compatible search used by automation; no DB persistence."""
+    """Search public sources for automation without database persistence."""
     fetched, warnings = await _fetch_normalized(query=(query or "").strip(), limit=limit)
-    results = [JobOut(
-        id=j["external_id"], source=j["source"], title=j["title"], company=j["company"], location=j.get("location",""),
-        country=j.get("country",""), work_mode=j.get("work_mode","unknown"), url=j.get("url",""),
-        application_url=j.get("application_url", j.get("url","")), description=j.get("description",""),
-        tags=j.get("tags", []), required_skills=j.get("required_skills", []), salary_text=j.get("salary_text",""),
-        posted_at=j.get("posted_at",""), job_type=j.get("job_type",""), category=j.get("category",""),
-    ) for j in fetched]
+    results = [
+        JobOut(
+            id=job["external_id"],
+            source=job["source"],
+            title=job["title"],
+            company=job.get("company", ""),
+            location=job.get("location", ""),
+            country=job.get("country", ""),
+            work_mode=job.get("work_mode", "unknown"),
+            url=job.get("url", ""),
+            application_url=job.get("application_url", job.get("url", "")),
+            description=job.get("description", ""),
+            tags=job.get("tags", []),
+            required_skills=job.get("required_skills", []),
+            salary_text=job.get("salary_text", ""),
+            posted_at=job.get("posted_at", ""),
+            job_type=job.get("job_type", ""),
+            category=job.get("category", ""),
+            freshness="freshly_fetched",
+        )
+        for job in fetched
+    ]
     return results, warnings
 
 
@@ -312,14 +275,18 @@ async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
     return results
 
 
-async def discover_and_store_jobs(db: Session, *, query: str, limit: int = 20) -> tuple[int, list[str]]:
-    """Fetch from sources and upsert into DB. Returns (created_count, warnings)."""
-    query = (query or "").strip() or "intern"
-    fetched, warnings = await _fetch_normalized(query=query, limit=limit)
+def _upsert_jobs(db: Session, fetched: list[dict[str, Any]]) -> tuple[int, set[str]]:
     now = utcnow()
     created = 0
+    fresh_keys: set[str] = set()
     for job in fetched:
-        key = job["dedupe_key"]
+        key = str(job.get("dedupe_key") or job_dedupe_key(
+            str(job.get("source") or ""),
+            str(job.get("title") or ""),
+            str(job.get("company") or ""),
+            str(job.get("url") or ""),
+        ))
+        fresh_keys.add(key)
         existing = db.query(JobListing).filter(JobListing.dedupe_key == key).first()
         if existing:
             existing.title = job.get("title") or existing.title
@@ -330,8 +297,8 @@ async def discover_and_store_jobs(db: Session, *, query: str, limit: int = 20) -
             existing.url = job.get("url") or existing.url
             existing.application_url = job.get("application_url") or existing.application_url or existing.url
             existing.description = job.get("description") or existing.description
-            existing.tags = ",".join(job.get("tags") or [])[:1000]
-            existing.required_skills = ",".join(job.get("required_skills") or [])[:1000]
+            existing.tags = ",".join(job.get("tags") or [])[:2000]
+            existing.required_skills = ",".join(job.get("required_skills") or [])[:2000]
             existing.salary_text = job.get("salary_text") or existing.salary_text
             existing.posted_at = job.get("posted_at") or existing.posted_at
             existing.job_type = job.get("job_type") or existing.job_type
@@ -342,29 +309,82 @@ async def discover_and_store_jobs(db: Session, *, query: str, limit: int = 20) -
             db.add(existing)
         else:
             db.add(JobListing(
-                dedupe_key=key, external_id=job.get("external_id",""), source=job.get("source",""),
-                title=job.get("title",""), company=job.get("company",""), location=job.get("location",""),
-                country=job.get("country",""), work_mode=job.get("work_mode","unknown"), url=job.get("url",""),
-                application_url=job.get("application_url") or job.get("url",""), description=job.get("description",""),
-                tags=",".join(job.get("tags") or []), required_skills=",".join(job.get("required_skills") or []),
-                salary_text=job.get("salary_text",""), posted_at=job.get("posted_at",""),
-                discovered_at=now, last_seen_at=now, is_expired=False,
-                job_type=job.get("job_type",""), category=job.get("category",""), status="discovered",
+                dedupe_key=key,
+                external_id=str(job.get("external_id") or ""),
+                source=str(job.get("source") or ""),
+                title=str(job.get("title") or ""),
+                company=str(job.get("company") or ""),
+                location=str(job.get("location") or ""),
+                country=str(job.get("country") or ""),
+                work_mode=str(job.get("work_mode") or "unknown"),
+                url=str(job.get("url") or ""),
+                application_url=str(job.get("application_url") or job.get("url") or ""),
+                description=str(job.get("description") or ""),
+                tags=",".join(job.get("tags") or [])[:2000],
+                required_skills=",".join(job.get("required_skills") or [])[:2000],
+                salary_text=str(job.get("salary_text") or ""),
+                posted_at=str(job.get("posted_at") or ""),
+                discovered_at=now,
+                last_seen_at=now,
+                is_expired=False,
+                job_type=str(job.get("job_type") or ""),
+                category=str(job.get("category") or ""),
+                status="discovered",
             ))
             created += 1
-    # Mark stale listings as expired (not seen in 45 days). Conservative; no deletion.
-    try:
-        from datetime import timedelta
-        cutoff = now - timedelta(days=45)
-        stale = db.query(JobListing).filter(JobListing.is_expired.is_(False), JobListing.last_seen_at < cutoff).all()
-        for row in stale:
-            row.is_expired = True
-            row.expires_at = now
-            db.add(row)
-    except Exception:
-        pass
+
+    cutoff = now - timedelta(days=45)
+    stale = db.query(JobListing).filter(
+        JobListing.is_expired.is_(False),
+        JobListing.last_seen_at < cutoff,
+    ).all()
+    for row in stale:
+        row.is_expired = True
+        row.expires_at = now
+        db.add(row)
+    return created, fresh_keys
+
+
+async def discover_and_store_jobs_with_status(
+    db: Session,
+    *,
+    query: str,
+    limit: int = 20,
+    location: str = "",
+    country: str = "",
+    source: str = "",
+) -> tuple[int, list[str], list[JobSourceStatusOut], set[str]]:
+    fetched, warnings, statuses, _fresh_keys = await _fetch_normalized_with_status(
+        query=query,
+        limit=limit,
+        location=location,
+        country=country,
+        source=source,
+        db=db,
+    )
+    created, fresh_keys = _upsert_jobs(db, fetched)
     db.commit()
+    return created, warnings, statuses, fresh_keys
+
+
+async def discover_and_store_jobs(db: Session, *, query: str, limit: int = 20) -> tuple[int, list[str]]:
+    """Backward-compatible upsert wrapper for existing callers."""
+    created, warnings, _statuses, _fresh_keys = await discover_and_store_jobs_with_status(
+        db,
+        query=query,
+        limit=limit,
+    )
     return created, warnings
+
+
+def get_source_statuses(db: Session, source: str = "") -> list[JobSourceStatusOut]:
+    statuses = []
+    for adapter in SOURCES:
+        if source and adapter.name != source:
+            statuses.append(JobSourceStatusOut(source=adapter.name, status="not_requested"))
+            continue
+        statuses.append(_status_from_state(adapter.name, db.get(JobSourceState, adapter.name)))
+    return statuses
 
 
 def query_jobs(
@@ -376,56 +396,76 @@ def query_jobs(
     source: str = "",
     location: str = "",
     country: str = "",
+    skills: str = "",
     work_mode: str = "",
     category: str = "",
-    sort: str = "recent",
+    sort: str = "relevance",
     include_expired: bool = False,
 ) -> tuple[list[JobOut], int]:
-    qry = db.query(JobListing)
+    query = db.query(JobListing)
     if not include_expired:
-        qry = qry.filter(JobListing.is_expired.is_(False))
-    if q:
-        terms = [t for t in re.split(r"\s+", q.strip().lower()) if t]
-        # Match any token across searchable fields (portable LIKE-based).
-        token_clauses = []
-        for term in terms[:8]:
-            like = f"%{term}%"
-            token_clauses.append(or_(
-                func.lower(JobListing.title).like(like),
-                func.lower(JobListing.company).like(like),
-                func.lower(JobListing.description).like(like),
-                func.lower(JobListing.tags).like(like),
-                func.lower(JobListing.location).like(like),
-                func.lower(JobListing.country).like(like),
-            ))
-        if token_clauses:
-            # any token matches (broad, consistent with source fetch)
-            qry = qry.filter(or_(*token_clauses))
+        query = query.filter(JobListing.is_expired.is_(False))
+    terms = [term for term in re.split(r"\s+", q.strip().lower()) if term][:8]
+    for term in terms:
+        like = f"%{term}%"
+        query = query.filter(or_(
+            func.lower(JobListing.title).like(like),
+            func.lower(JobListing.company).like(like),
+            func.lower(JobListing.description).like(like),
+            func.lower(JobListing.tags).like(like),
+            func.lower(JobListing.location).like(like),
+            func.lower(JobListing.country).like(like),
+        ))
     if source:
-        qry = qry.filter(JobListing.source == source)
+        query = query.filter(JobListing.source == source)
     if location:
-        qry = qry.filter(func.lower(JobListing.location).like(f"%{location.lower()}%"))
+        query = query.filter(func.lower(JobListing.location).like(f"%{location.lower()}%"))
     if country:
-        qry = qry.filter(func.lower(JobListing.country).like(f"%{country.lower()}%"))
+        query = query.filter(func.lower(JobListing.country).like(f"%{country.lower()}%"))
+    skill_terms = [term.strip().lower() for term in re.split(r"[,\n]+", skills) if term.strip()][:8]
+    for term in skill_terms:
+        like = f"%{term}%"
+        query = query.filter(or_(
+            func.lower(JobListing.tags).like(like),
+            func.lower(JobListing.required_skills).like(like),
+        ))
     if work_mode:
-        qry = qry.filter(JobListing.work_mode == work_mode)
+        query = query.filter(JobListing.work_mode == work_mode)
     if category:
-        qry = qry.filter(JobListing.category == category)
+        query = query.filter(JobListing.category == category)
 
-    total = qry.count()
+    total = query.count()
     if sort == "company":
-        qry = qry.order_by(JobListing.company.asc(), JobListing.id.desc())
+        query = query.order_by(JobListing.company.asc(), JobListing.id.desc())
     elif sort == "title":
-        qry = qry.order_by(JobListing.title.asc(), JobListing.id.desc())
+        query = query.order_by(JobListing.title.asc(), JobListing.id.desc())
+    elif sort == "recent":
+        query = query.order_by(JobListing.posted_at.desc(), JobListing.last_seen_at.desc(), JobListing.id.desc())
     else:
-        qry = qry.order_by(JobListing.last_seen_at.desc(), JobListing.discovered_at.desc(), JobListing.id.desc())
+        relevance = 0
+        for term in terms:
+            like = f"%{term}%"
+            relevance += (
+                case((func.lower(JobListing.title).like(like), 8), else_=0)
+                + case((func.lower(JobListing.tags).like(like), 3), else_=0)
+                + case((func.lower(JobListing.description).like(like), 1), else_=0)
+            )
+        if terms:
+            query = query.order_by(
+                relevance.desc(),
+                JobListing.posted_at.desc(),
+                JobListing.last_seen_at.desc(),
+                JobListing.id.desc(),
+            )
+        else:
+            query = query.order_by(JobListing.posted_at.desc(), JobListing.last_seen_at.desc(), JobListing.id.desc())
 
-    rows = qry.offset(max(0, offset)).limit(max(1, min(limit, 100))).all()
-    return [_job_to_out(r) for r in rows], total
+    rows = query.offset(max(0, offset)).limit(max(1, min(limit, 100))).all()
+    return [_job_to_out(row) for row in rows], total
 
 
 def get_job(db: Session, job_id: int) -> JobOut | None:
     row = db.get(JobListing, job_id)
-    if not row:
+    if row is None:
         return None
     return _job_to_out(row)

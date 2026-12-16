@@ -1,9 +1,10 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models.db_models import SavedSearch, utcnow
+from ..models.db_models import JobListing, SavedSearch, utcnow
 from ..models.schemas import (
     JobMatchBatchRequest,
     JobMatchBatchResponse,
@@ -14,7 +15,13 @@ from ..models.schemas import (
     SavedSearchIn,
     SavedSearchOut,
 )
-from ..services.job_service import discover_and_store_jobs, get_job, query_jobs
+from ..services.job_service import (
+    discover_and_store_jobs_with_status,
+    get_job,
+    get_source_statuses,
+    job_dedupe_key,
+    query_jobs,
+)
 from ..services.match_service import match_job, match_jobs
 
 router = APIRouter()
@@ -32,28 +39,40 @@ def _to_saved_out(row: SavedSearch) -> SavedSearchOut:
 
 @router.get("/jobs/search", response_model=JobSearchResponse)
 async def jobs_search(
-    q: str = Query(default="intern", min_length=1, max_length=100),
+    q: str = Query(default="", max_length=100),
     limit: int = Query(default=20, ge=1, le=50),
     page: int = Query(default=1, ge=1, le=100),
-    source: str = Query(default="", max_length=100),
+    source: str = Query(default="", pattern="^(remotive|arbeitnow|jobicy)?$"),
     location: str = Query(default="", max_length=100),
     country: str = Query(default="", max_length=100),
+    skills: str = Query(default="", max_length=500),
     work_mode: str = Query(default="", max_length=20),
     category: str = Query(default="", max_length=100),
-    sort: str = Query(default="recent", max_length=20),
+    sort: str = Query(default="relevance", pattern="^(relevance|recent|company|title)$"),
     include_expired: bool = Query(default=False),
     discover: bool = Query(default=True),
     db: Session = Depends(get_db),
 ) -> JobSearchResponse:
     warnings: list[str] = []
+    fresh_keys: set[str] = set()
     if discover:
-        _, warnings = await discover_and_store_jobs(db, query=q, limit=limit)
+        _, warnings, source_statuses, fresh_keys = await discover_and_store_jobs_with_status(
+            db,
+            query=q,
+            limit=limit,
+            location=location,
+            country=country,
+            source=source,
+        )
+    else:
+        source_statuses = get_source_statuses(db, source)
     results, total = query_jobs(
         db,
         q=q,
         source=source,
         location=location,
         country=country,
+        skills=skills,
         work_mode=work_mode,
         category=category,
         sort=sort,
@@ -61,17 +80,30 @@ async def jobs_search(
         limit=limit,
         offset=(page - 1) * limit,
     )
-    if discover and total == 0 and not warnings:
-        warnings.append("No jobs found for this query yet. Try a broader search or refresh later.")
+    results = [
+        row.model_copy(update={
+            "freshness": (
+                "expired"
+                if row.is_expired
+                else "freshly_fetched"
+                if job_dedupe_key(row.source, row.title, row.company, row.url) in fresh_keys
+                else "previously_stored"
+            )
+        })
+        for row in results
+    ]
     filters_applied = {
         "source": source,
         "location": location,
         "country": country,
+        "skills": skills,
         "work_mode": work_mode,
         "category": category,
         "sort": sort,
         "include_expired": include_expired,
     }
+    if discover and total == 0 and not warnings:
+        warnings.append("No matching listings were found in the selected public sources or saved results.")
     return JobSearchResponse(
         query=q,
         count=len(results),
@@ -82,7 +114,25 @@ async def jobs_search(
         limit=limit,
         page_size=limit,
         filters_applied=filters_applied,
+        source_statuses=source_statuses,
     )
+
+
+@router.get("/jobs/suggestions", response_model=list[str])
+def jobs_suggestions(
+    q: str = Query(min_length=1, max_length=80),
+    limit: int = Query(default=8, ge=1, le=12),
+    db: Session = Depends(get_db),
+) -> list[str]:
+    matches = (
+        db.query(JobListing.title)
+        .filter(JobListing.is_expired.is_(False), func.lower(JobListing.title).like(f"%{q.strip().lower()}%"))
+        .group_by(JobListing.title)
+        .order_by(func.min(JobListing.last_seen_at).desc(), JobListing.title.asc())
+        .limit(limit)
+        .all()
+    )
+    return [title for (title,) in matches if title]
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)

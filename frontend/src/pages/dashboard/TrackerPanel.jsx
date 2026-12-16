@@ -1,4 +1,5 @@
 import { ArrowsClockwise, ListChecks, Trash } from '@phosphor-icons/react'
+import { useMemo, useState } from 'react'
 import { EmptyState, ErrorMsg, PanelHeader } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
@@ -17,6 +18,15 @@ export default function TrackerPanel({ state }) {
     pendingDeleteId,
     setPendingDeleteId,
   } = state
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const visibleApps = useMemo(() => {
+    const needle = search.trim().toLowerCase()
+    return (apps || []).filter((app) => (
+      (!statusFilter || app.status === statusFilter)
+      && (!needle || [app.title, app.company, app.location, app.notes].some((value) => String(value || '').toLowerCase().includes(needle)))
+    ))
+  }, [apps, search, statusFilter])
 
   function updateApplicationField(id, field, value) {
     setApps((previous) => previous.map((item) => (item.id === id ? { ...item, [field]: value } : item)))
@@ -36,6 +46,22 @@ export default function TrackerPanel({ state }) {
         }
       />
       <ErrorMsg error={appsErr} />
+      {apps.length > 0 && (
+        <div className="tracker-toolbar">
+          <div className="field">
+            <label htmlFor="tracker-search">Search applications</label>
+            <input id="tracker-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Role, company, location, or notes" />
+          </div>
+          <div className="field">
+            <label htmlFor="tracker-status-filter">Status</label>
+            <select id="tracker-status-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="">All statuses</option>
+              {STATUSES.map((status) => <option value={status} key={status}>{status.charAt(0).toUpperCase() + status.slice(1)}</option>)}
+            </select>
+          </div>
+          <span className="tracker-count" aria-live="polite">{visibleApps.length} of {apps.length} applications</span>
+        </div>
+      )}
 
       {!appsLoading && apps.length === 0 && (
         <EmptyState icon={ListChecks} title="No tracked applications yet">
@@ -54,7 +80,13 @@ export default function TrackerPanel({ state }) {
         </div>
       )}
 
-      {!appsLoading && apps.length > 0 && (
+      {!appsLoading && apps.length > 0 && visibleApps.length === 0 && (
+        <EmptyState icon={ListChecks} title="No applications match these filters">
+          Clear the search or choose another status to view your tracked roles.
+        </EmptyState>
+      )}
+
+      {!appsLoading && visibleApps.length > 0 && (
         <div className="table-wrap">
           <table className="tracker-table">
             <thead>
@@ -69,7 +101,7 @@ export default function TrackerPanel({ state }) {
               </tr>
             </thead>
             <tbody>
-              {apps.map((application) => (
+              {visibleApps.map((application) => (
                 <tr key={application.id}>
                   <td>
                     <input

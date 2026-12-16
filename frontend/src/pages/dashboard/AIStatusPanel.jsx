@@ -20,7 +20,7 @@ export default function AIStatusPanel({ state }) {
       <PanelHeader
         eyebrow="AI status"
         title="Free AI provider status"
-        description="Shows only safe, non-secret provider status. A provider is marked available only after a real successful request. Paid models are blocked by policy (?0 ceiling)."
+        description="Shows non-secret provider status only. A provider is marked available only after a successful request; core workflows continue to work without provider credentials."
         action={<button className="btn btn-secondary btn-sm" type="button" onClick={loadAiStatus} disabled={aiStatusLoading}><ArrowsClockwise size={16}/>Refresh</button>}
       />
       <ErrorMsg error={aiStatusErr} />
@@ -28,10 +28,10 @@ export default function AIStatusPanel({ state }) {
       {data?.policy_error && <ErrorMsg error={`Policy: ${data.policy_error}`} />}
 
       <div className="stats" style={{marginBottom:16}}>
-        <div className="stat"><p className="stat-value">{data?.primary_provider || 'none'}</p><p className="stat-label">Primary (verified)</p></div>
+        <div className="stat"><p className="stat-value">{data?.primary_provider || 'none'}</p><p className="stat-label">Primary provider</p></div>
         <div className="stat"><p className="stat-value">{data?.fallback_provider || 'none'}</p><p className="stat-label">Fallback</p></div>
         <div className="stat"><p className="stat-value">{usage.requests ?? 0}</p><p className="stat-label">Requests today</p></div>
-        <div className="stat"><p className="stat-value">?0</p><p className="stat-label">Paid spend ceiling</p></div>
+        <div className="stat"><p className="stat-value">₹0</p><p className="stat-label">Paid spend ceiling</p></div>
       </div>
 
       <div className="results" style={{marginBottom:16}}>
@@ -43,7 +43,7 @@ export default function AIStatusPanel({ state }) {
               <div className="job-card-head" style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'flex-start'}}>
                 <div>
                   <h3 className="title-2" style={{margin:0}}>{name}</h3>
-                  <p className="caption-3 muted" style={{marginTop:4}}>Configured: {String(p.configured)} ? Enabled: {String(p.enabled)} ? Verified: {String(p.verified)}</p>
+                  <p className="caption-3 muted" style={{marginTop:4}}>Configured: {String(p.configured)} · Enabled: {String(p.enabled)} · Successfully tested: {String(p.verified)}</p>
                 </div>
                 <span className={`pill ${badge.cls}`}><Icon size={14} aria-hidden="true"/> {badge.label}</span>
               </div>
@@ -51,7 +51,7 @@ export default function AIStatusPanel({ state }) {
                 <span>Local usage: {p.local_daily?.requests ?? 0}/{p.local_daily?.limit ?? 0} (remaining {p.local_daily?.remaining ?? 0})</span>
                 <span>Provider quota: {p.provider_quota || 'not exposed'}</span>
               </div>
-              {p.last_success_at && <p className="body-6" style={{marginTop:8}}>Last success: {p.last_success_model} ? {p.last_success_task} ? {formatDate(p.last_success_at)}</p>}
+              {p.last_success_at && <p className="body-6" style={{marginTop:8}}>Last success: {p.last_success_model} · {p.last_success_task} · {formatDate(p.last_success_at)}</p>}
               {p.last_error && <p className="body-6 muted" style={{marginTop:6}}>Last error (sanitized): {p.last_error} {p.last_error_at ? `(${formatDate(p.last_error_at)})` : ''}</p>}
               {Array.isArray(p.models) && p.models.length > 0 && <p className="caption-3 muted" style={{marginTop:8}}>Allowlisted free models: {p.models.join(', ')}</p>}
             </article>
@@ -64,7 +64,7 @@ export default function AIStatusPanel({ state }) {
         <p className="section-title">Recent failures / fallbacks (sanitized)</p>
         <div className="results">
           {(data?.recent_errors || []).slice(0,8).map((e, i) => (
-            <div key={i} className="job-card"><p className="caption-3 muted">{formatDate(e.at)} ? {e.provider} ? {e.model} ? {e.task} ? {e.outcome}</p><p className="body-6">{e.detail || 'No detail'}</p></div>
+            <div key={i} className="job-card"><p className="caption-3 muted">{formatDate(e.at)} · {e.provider} · {e.model} · {e.task} · {e.outcome}</p><p className="body-6">{e.detail || 'No detail'}</p></div>
           ))}
           {(!data?.recent_errors || data.recent_errors.length === 0) && <p className="body-6 muted">No recent failures recorded.</p>}
         </div>

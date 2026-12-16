@@ -12,19 +12,41 @@ import ResumePanel from './dashboard/ResumePanel.jsx'
 import TrackerPanel from './dashboard/TrackerPanel.jsx'
 import AutomationPanel from './dashboard/AutomationPanel.jsx'
 import AIStatusPanel from './dashboard/AIStatusPanel.jsx'
+import OverviewPanel from './dashboard/OverviewPanel.jsx'
 
-const TABS = [
-  { id: 'discover', label: 'Discover', icon: MagnifyingGlass },
-  { id: 'analyze', label: 'Analyze Match', icon: Target },
-  { id: 'resume', label: 'Resume Assist', icon: FileText },
-  { id: 'tracker', label: 'Tracker', icon: ListChecks },
-  { id: 'automation', label: 'Automation', icon: Robot },
-  { id: 'ai', label: 'AI Status', icon: ShieldCheck },
-  { id: 'profile', label: 'Profile', icon: UserCircle },
+const NAV_GROUPS = [
+  {
+    label: 'Overview',
+    items: [
+      { id: 'overview', label: 'Dashboard', icon: Target },
+    ],
+  },
+  {
+    label: 'Find opportunities',
+    items: [
+      { id: 'discover', label: 'Discover jobs', icon: MagnifyingGlass },
+      { id: 'analyze', label: 'Match analysis', icon: Target },
+    ],
+  },
+  {
+    label: 'Your workspace',
+    items: [
+      { id: 'tracker', label: 'Applications', icon: ListChecks },
+      { id: 'resume', label: 'Resume', icon: FileText },
+      { id: 'profile', label: 'Career profile', icon: UserCircle },
+    ],
+  },
+  {
+    label: 'Preferences',
+    items: [
+      { id: 'automation', label: 'Automation', icon: Robot },
+      { id: 'ai', label: 'AI & providers', icon: ShieldCheck },
+    ],
+  },
 ]
 
 export default function DashboardPage() {
-  const [tab, setTab] = useState('discover')
+  const [tab, setTab] = useState('overview')
   const state = useDashboardState(setTab)
 
   return (
@@ -36,7 +58,7 @@ export default function DashboardPage() {
             <div className="topbar-identity">
               <Brand compact to="/app" />
               <span className="topbar-divider" aria-hidden="true" />
-              <h1 className="heading-6 topbar-title">AI Internship Hunter</h1>
+              <span className="topbar-title">Career workspace</span>
             </div>
             <div className="topbar-status">
               <span className={`pill ${state.aiStatus.cls}`}>
@@ -44,6 +66,7 @@ export default function DashboardPage() {
                 {state.aiStatus.label}
               </span>
               {state.health?.env && <span className="pill pill-quiet">env: {state.health.env}</span>}
+              <span className="pill pill-quiet">Free-first</span>
               <Link className="btn btn-quiet btn-sm" to="/">
                 <ArrowLeft size={16} aria-hidden="true" /> Back to site
               </Link>
@@ -55,26 +78,32 @@ export default function DashboardPage() {
           <aside className="dashboard-sidebar">
             <p className="caption-3 sidebar-label">Workspace</p>
             <nav className="tab-nav" aria-label="Workspace sections">
-              {TABS.map((item) => {
-                const Icon = item.icon
-                const active = tab === item.id
-                return (
-                  <button key={item.id} className={`tab ${active ? 'active' : ''}`} type="button" aria-current={active ? 'page' : undefined} onClick={() => setTab(item.id)}>
-                    <Icon size={20} aria-hidden="true" />
-                    {item.label}
-                  </button>
-                )
-              })}
+              {NAV_GROUPS.map((group) => (
+                <div className="nav-group" key={group.label}>
+                  <p className="nav-group-label">{group.label}</p>
+                  {group.items.map((item) => {
+                    const Icon = item.icon
+                    const active = tab === item.id
+                    return (
+                      <button key={item.id} className={`tab ${active ? 'active' : ''}`} type="button" aria-current={active ? 'page' : undefined} onClick={() => setTab(item.id)}>
+                        <Icon size={19} aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
             </nav>
             <div className="sidebar-note">
               <ShieldCheck size={20} aria-hidden="true" />
-              <p className="caption-3">Credentials stay in this tab. Provider keys stay on the backend.</p>
+              <p className="caption-3">Provider keys remain on the backend. Automation queues jobs for your review.</p>
             </div>
           </aside>
 
           <main className="dashboard-main" id="main-content">
             {state.healthError && <ErrorMsg error={`Could not reach the backend API. Details: ${state.healthError}`} />}
             {tab === 'discover' && <DiscoverPanel state={state} />}
+            {tab === 'overview' && <OverviewPanel state={state} />}
             {tab === 'analyze' && <AnalyzePanel state={state} />}
             {tab === 'resume' && <ResumePanel state={state} />}
             {tab === 'tracker' && <TrackerPanel state={state} />}

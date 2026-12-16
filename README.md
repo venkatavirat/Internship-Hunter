@@ -4,6 +4,14 @@ A free-first web app for discovering internships, matching candidate profiles, a
 
 ## Features
 
+## Internship Hunter 2.0 redesign
+
+- Discovery starts empty and accepts any custom role or keyword.
+- Public-source discovery uses independent Remotive, Arbeitnow, and Jobicy adapters.
+- Search filters cover source, location, country, skills, work mode, employment type, sorting, and stale listings.
+- Dashboard, profile, Discover, tracker, resume, automation, and provider-status views share the responsive workspace design.
+- Live source and provider availability remain externally dependent and are not claimed from code alone.
+
 1. **Resume & profile:** extract PDF/DOCX/TXT files, review and save profile data, compare resume versions, and download profile-only PDF/DOCX documents.
 2. **Discovery:** search and filter free public job sources, paginate results, save searches, inspect details, and save jobs to the tracker.
 3. **Matching:** deterministic scoring with score breakdown, missing skills, eligibility caveats, confidence, cache invalidation, and optional AI explanation.
@@ -66,13 +74,13 @@ Open `http://localhost:5173`. The Vite dev server proxies `/api` to the backend.
 
 ```powershell
 cd backend
-python -m pytest -q                 # 60 passed
-python -m compileall -q app tests e2e_server.py
+python -m pytest -q                 # 62 passed
+python -m compileall -q app tests
 
 cd ../frontend
 npm run lint
 npm run build
-npm run test:e2e -- --workers=1 --reporter=line  # 6 passed
+npm run test:e2e -- --workers=1 --reporter=line  # existing suite; intentionally not rerun during 2.0 implementation
 ```
 
 The Playwright run uses deterministic mocks for five Feature 2–5 regression workflows and a local FastAPI + temporary SQLite server with generated PDF/DOCX fixtures for resume/profile/history/download browser integration. It does not make live AI calls or prove production behavior. See `FEATURE_ACCEPTANCE.md` for evidence and limitations, `PROJECT.md` for architecture and environment variables, and `PROJECT_STATUS.md` for current status.

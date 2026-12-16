@@ -2,6 +2,9 @@
 
 ## Current acceptance state
 
+- **Internship Hunter 2.0 redesign — implementation in progress:** dynamic empty-query discovery, modular source adapters, grouped responsive workspace navigation, redesigned Discover/Profile/Resume/Automation/AI views, source freshness/status, and stale detail-response guards have been implemented.
+- **Test policy for this redesign:** backend pytest, ESLint, and production build are the active verification commands. Existing Playwright files are untouched and Playwright execution is paused by current project direction.
+
 - **Feature 1 — Resume and candidate profile:** complete / accepted locally. Generated valid PDF/DOCX fixtures were uploaded in a browser against the local API; profile edit/save/reload, resume history comparison, and PDF/DOCX downloads passed. Downloads contain saved profile data only.
 - **Feature 2 — Job discovery and management:** locally verified. Mocked browser regressions pass; a live backend fetch normalized 8 Remotive and 42 Arbeitnow listings without warnings. PostgreSQL migration and comprehensive Jobicy behavior remain unverified.
 - **Feature 3 — AI job matching and scoring:** complete and accepted; commit `557bedff8725d2cc8d78252492ea4738fb56a127` is confirmed on `origin/main`.
@@ -10,6 +13,32 @@
 - **Feature 6 — Final integration, reliability & production readiness:** complete / accepted locally within the user-approved scope. No production deployment or live provider/database verification was performed.
 
 Feature 2 remains limited to local verification because a point-in-time source smoke check does not prove sustained availability, and PostgreSQL migration was not checked. The Feature 3–5 descriptions and counts below are historical feature-specific reports; the consolidated Feature 6 run is the current full-suite evidence.
+
+## Internship Hunter 2.0 redesign verification
+
+- Backend: `python -m pytest -q` in an isolated temporary working directory — **62 passed**.
+- Frontend: `npm run lint` — **passed**.
+- Frontend: `npm run build` — **passed**.
+- Python: `python -m compileall -q app tests` — **passed**.
+- Playwright: **not rerun** in this implementation phase. Existing browser-test files are preserved unchanged and will be evaluated separately after the product implementation is complete.
+
+### Redesign implementation
+
+- Discovery opens with an empty search instead of a default role.
+- Custom role/keyword autocomplete is available; database suggestions are separate from public source requests.
+- Remotive, Arbeitnow, and Jobicy have independent adapters, normalized records, source status/failure reporting, deduplication, and refresh cooldowns.
+- Search supports source, location, country, skills, work mode, employment type, sort, and expired-listing controls.
+- Dashboard navigation, Discover cards/details, profile sections, resume states, tracker, automation, and AI status views use a shared responsive design system.
+- Job-detail requests protect against stale results by invalidating older detail loads when a dialog is closed or another job is opened.
+
+### Source access status
+
+- **Remotive:** public remote-jobs API; code uses a broad feed and follows its advisory low request frequency. Live access was not re-tested in this redesign run.
+- **Arbeitnow:** public unauthenticated keyless API; code limits requests and paginates up to two pages. Live access was not re-tested in this redesign run.
+- **Jobicy:** public API endpoint with cursor pagination; code requests up to two pages and preserves source attribution. Live access was not re-tested in this redesign run.
+- **Adzuna:** documented API is credentialed and was not integrated.
+- **USAJOBS:** documented API requires an API key and was not integrated.
+- **LinkedIn, Indeed, Glassdoor, and other private/partner ecosystems:** no public keyless search integration was added; partner or scraping endpoints were not used.
 
 ## Consolidated Feature 6 verification
 

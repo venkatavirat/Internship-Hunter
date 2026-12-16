@@ -108,6 +108,17 @@ class JobListing(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class JobSourceState(Base):
+    __tablename__ = "job_source_states"
+
+    source: Mapped[str] = mapped_column(String(100), primary_key=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="unknown")
+    result_count: Mapped[int] = mapped_column(Integer, default=0)
+    warning: Mapped[str] = mapped_column(String(1000), default="")
+
+
 class SavedSearch(Base):
     __tablename__ = "saved_searches"
 

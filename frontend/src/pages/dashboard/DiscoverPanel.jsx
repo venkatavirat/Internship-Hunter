@@ -1,217 +1,474 @@
-import { ArrowSquareOut, BookmarkSimple, MagnifyingGlass } from '@phosphor-icons/react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  ArrowSquareOut,
+  BookmarkSimple,
+  CaretDown,
+  Clock,
+  MagnifyingGlass,
+  MapPin,
+  SlidersHorizontal,
+  X,
+} from '@phosphor-icons/react'
 import { EmptyState, ErrorMsg, InfoMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
+const SOURCES = [
+  ['remotive', 'Remotive'],
+  ['arbeitnow', 'Arbeitnow'],
+  ['jobicy', 'Jobicy'],
+]
+
+function resultFreshness(job) {
+  if (job.is_expired || job.freshness === 'expired') return 'Not seen by source for 45+ days'
+  if (job.freshness === 'freshly_fetched') return 'Fetched from source just now'
+  return 'Previously stored listing'
+}
+
+function sourceStatusLabel(source) {
+  if (source.status === 'available') return `${source.result_count} checked now`
+  if (source.status === 'partial') return `${source.result_count} · partial results`
+  if (source.status === 'unavailable') return 'Unavailable'
+  if (source.status === 'cached') return `Saved data · ${formatDate(source.checked_at)}`
+  if (source.status === 'not_requested') return 'Not requested'
+  return 'Not checked'
+}
+
+function MatchSummary({ match }) {
+  if (!match) {
+    return <p className="match-empty small">Match against your saved profile to see evidence and skill gaps.</p>
+  }
+  return (
+    <div className="match-content">
+      <div className="match-score-row">
+        <div className="match-score" aria-label={`Deterministic match score ${match.overall_score} out of 100`}>
+          <strong>{match.overall_score}</strong><span>/100</span>
+        </div>
+        <div>
+          <strong>{String(match.match_category || '').replaceAll('_', ' ')}</strong>
+          <p className="small muted">{match.ai_used ? 'AI explanation · deterministic score' : 'Deterministic score'}</p>
+        </div>
+      </div>
+      {match.ai_status === 'unavailable' && <InfoMsg>{match.ai_note || 'AI unavailable; deterministic matching remains active.'}</InfoMsg>}
+      {match.match_category === 'insufficient_data' && <InfoMsg>Add profile evidence to improve confidence. This score is not a hiring prediction.</InfoMsg>}
+      <p className="body-6">{match.explanation}</p>
+      <div className="match-skill-grid">
+        <div><strong>Matched skills</strong><p>{match.matching_skills?.length ? match.matching_skills.join(', ') : 'None identified'}</p></div>
+        <div><strong>Missing required</strong><p>{match.missing_required_skills?.length ? match.missing_required_skills.join(', ') : 'None identified'}</p></div>
+        <div><strong>Missing preferred</strong><p>{match.missing_preferred_skills?.length ? match.missing_preferred_skills.join(', ') : 'None identified'}</p></div>
+        <div><strong>Eligibility</strong><p>{match.eligibility_concerns?.length ? match.eligibility_concerns.join('; ') : 'No explicit concerns detected. Verify the original posting.'}</p></div>
+      </div>
+      <p className="small muted">Confidence: {match.confidence?.label || 'low'} ({Math.round((match.confidence?.overall || 0) * 100)}%). A score is an estimate, not a selection guarantee.</p>
+      <details className="score-breakdown">
+        <summary>View score breakdown</summary>
+        <div className="score-breakdown-list">
+          {(match.score_breakdown || []).map((component) => (
+            <div className="breakdown-row" key={component.key}>
+              <strong>{component.label}</strong>
+              <span>{component.points_earned}/{component.points_possible} points · {component.status}</span>
+              {component.notes?.length > 0 && <p>{component.notes.join(' ')}</p>}
+            </div>
+          ))}
+        </div>
+      </details>
+    </div>
+  )
+}
+
 export default function DiscoverPanel({ state }) {
   const {
-    query, setQuery, jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, savingJobId,
+    query, setQuery, jobSuggestions, suggestionErr, roleSuggestions, sourceStatuses,
+    jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, hasSearched, savingJobId,
     onSearch, prepareJobAnalysis, saveJob,
     matchResults, matchLoadingIds, matchErrors, batchMatching, matchJobKey, onMatchJob, onMatchVisibleJobs,
-    jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch, selectedJob, openJobDetails, setSelectedJob,
+    jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch,
+    selectedJob, jobDetailsLoading, openJobDetails, closeJobDetails,
   } = state
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false)
+  const [activeSuggestion, setActiveSuggestion] = useState(-1)
+  const inputId = useId()
+  const listId = useId()
+  const dialogRef = useRef(null)
+
+  useEffect(() => {
+    if (selectedJob && dialogRef.current && !dialogRef.current.open) {
+      dialogRef.current.showModal()
+    }
+  }, [selectedJob])
+
+  const suggestions = useMemo(() => {
+    const text = query.trim().toLocaleLowerCase()
+    if (!text) return []
+    const terms = text.split(/\s+/)
+    return [...new Set([...(jobSuggestions || []), ...(roleSuggestions || [])])]
+      .filter((item) => terms.every((term) => item.toLocaleLowerCase().includes(term)))
+      .slice(0, 7)
+  }, [jobSuggestions, query, roleSuggestions])
 
   function updateFilter(key, value) {
-    setJobFilters((prev) => ({ ...prev, [key]: value }))
+    setJobFilters((previous) => ({ ...previous, [key]: value }))
+  }
+
+  function chooseSuggestion(value) {
+    setQuery(value)
+    setSuggestionsOpen(false)
+    setActiveSuggestion(-1)
+    void onSearch(null, { query: value, page: 1 })
+  }
+
+  function handleSearchKeyDown(event) {
+    if (event.key === 'ArrowDown' && suggestions.length) {
+      event.preventDefault()
+      setSuggestionsOpen(true)
+      setActiveSuggestion((index) => (index + 1) % suggestions.length)
+    } else if (event.key === 'ArrowUp' && suggestions.length) {
+      event.preventDefault()
+      setSuggestionsOpen(true)
+      setActiveSuggestion((index) => (index <= 0 ? suggestions.length - 1 : index - 1))
+    } else if (event.key === 'Escape') {
+      setSuggestionsOpen(false)
+      setActiveSuggestion(-1)
+    } else if (event.key === 'Enter' && suggestionsOpen && activeSuggestion >= 0) {
+      event.preventDefault()
+      chooseSuggestion(suggestions[activeSuggestion])
+    }
+  }
+
+  function closeDetails() {
+    if (dialogRef.current?.open) dialogRef.current.close()
+    closeJobDetails()
   }
 
   const totalPages = Math.max(1, Math.ceil((jobTotal || 0) / 20))
+  const detailMatch = selectedJob ? matchResults[matchJobKey(selectedJob)] : null
 
   return (
-    <section className="dashboard-panel">
+    <section className="dashboard-panel discover-panel">
       <PanelHeader
         eyebrow="Discover"
-        title="Discover internships"
-        description="Search persisted job listings from free sources. Filters/sorting apply to real stored results."
+        title="Find your next opportunity"
+        description="Search public listings with any role, skill, or keyword. Source refreshes happen only after you submit a search; suggestions never trigger external job-source calls."
       />
 
-      <form className="search-form" onSubmit={(e) => onSearch(e, { page: 1 })} role="search">
-        <label className="sr-only" htmlFor="job-query">Search keywords</label>
-        <MagnifyingGlass size={20} aria-hidden="true" />
-        <input id="job-query" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="e.g. software engineering intern" />
-        <button className="btn btn-primary" type="submit" disabled={jobsLoading || !query.trim()}>{jobsLoading ? 'Searching...' : 'Search'}</button>
-        <button className="btn btn-secondary" type="button" onClick={onSaveSearch} disabled={!query.trim()}>Save search</button>
+      <form className="discovery-search" onSubmit={(event) => {
+        setSuggestionsOpen(false)
+        setActiveSuggestion(-1)
+        void onSearch(event, { page: 1 })
+      }} role="search">
+        <div className="role-search-wrap">
+          <label className="sr-only" htmlFor={inputId}>Search any role, skill, or keyword</label>
+          <MagnifyingGlass className="role-search-icon" size={22} aria-hidden="true" />
+          <input
+            id={inputId}
+            className="role-search-input"
+            type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestionsOpen && suggestions.length > 0}
+            aria-controls={listId}
+            aria-activedescendant={activeSuggestion >= 0 ? `${listId}-${activeSuggestion}` : undefined}
+            autoComplete="off"
+            value={query}
+            onFocus={() => setSuggestionsOpen(true)}
+            onBlur={() => window.setTimeout(() => setSuggestionsOpen(false), 120)}
+            onKeyDown={handleSearchKeyDown}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setSuggestionsOpen(true)
+              setActiveSuggestion(-1)
+            }}
+            placeholder="Search any role, skill, or keyword"
+          />
+          {query && (
+            <button className="icon-button" type="button" aria-label="Clear search" onClick={() => {
+              setQuery('')
+              setSuggestionsOpen(false)
+            }}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
+          {suggestionsOpen && suggestions.length > 0 && (
+            <ul id={listId} className="role-suggestions" role="listbox" aria-label="Job title suggestions">
+              {suggestions.map((suggestion, index) => (
+                <li
+                  id={`${listId}-${index}`}
+                  className={index === activeSuggestion ? 'is-active' : ''}
+                  key={suggestion}
+                  role="option"
+                  aria-selected={index === activeSuggestion}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => chooseSuggestion(suggestion)}
+                >
+                  <MagnifyingGlass size={16} aria-hidden="true" />
+                  <span>{suggestion}</span>
+                  {index === activeSuggestion && <span className="suggestion-hint">Enter</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <button className="btn btn-primary" type="submit" disabled={jobsLoading}>
+          <MagnifyingGlass size={18} aria-hidden="true" />
+          {jobsLoading ? 'Searching sources…' : 'Search jobs'}
+        </button>
+        <button className="btn btn-secondary" type="button" onClick={onSaveSearch} disabled={jobsLoading}>
+          Save search
+        </button>
       </form>
 
-      <div className="grid-3" style={{ marginTop: 10 }}>
-        <div className="field"><label>Location</label><input value={jobFilters.location} onChange={(e)=>updateFilter('location', e.target.value)} placeholder="City/region" /></div>
-        <div className="field"><label>Country</label><input value={jobFilters.country} onChange={(e)=>updateFilter('country', e.target.value)} placeholder="India / Germany..." /></div>
-        <div className="field"><label>Source</label>
-          <select value={jobFilters.source} onChange={(e)=>updateFilter('source', e.target.value)}>
-            <option value="">All sources</option><option value="remotive">Remotive</option><option value="arbeitnow">Arbeitnow</option><option value="jobicy">Jobicy</option>
-          </select>
+      {suggestionErr && <p className="small muted" role="status">Saved title suggestions are unavailable. You can still search any text.</p>}
+
+      <div className="filter-toolbar">
+        <div className="filter-toolbar-heading">
+          <span className="filter-heading-icon"><SlidersHorizontal size={17} aria-hidden="true" /></span>
+          <div><strong>Refine your search</strong><span>Filters apply to the same search context.</span></div>
         </div>
-        <div className="field"><label htmlFor="work-mode-filter">Work mode</label>
-          <select id="work-mode-filter" value={jobFilters.work_mode} onChange={(e)=>updateFilter('work_mode', e.target.value)}>
-            <option value="">Any</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option><option value="onsite">On-site</option><option value="unknown">Unknown</option>
-          </select>
+        <div className="discovery-filters">
+          <div className="field">
+            <label htmlFor="job-location">Location</label>
+            <input id="job-location" value={jobFilters.location} onChange={(event) => updateFilter('location', event.target.value)} placeholder="City or region" />
+          </div>
+          <div className="field">
+            <label htmlFor="job-country">Country</label>
+            <input id="job-country" value={jobFilters.country} onChange={(event) => updateFilter('country', event.target.value)} placeholder="Country" />
+          </div>
+          <div className="field">
+            <label htmlFor="job-skills">Skills</label>
+            <input id="job-skills" value={jobFilters.skills} onChange={(event) => updateFilter('skills', event.target.value)} placeholder="Python, SQL" />
+          </div>
+          <div className="field">
+            <label htmlFor="job-source">Source</label>
+            <select id="job-source" value={jobFilters.source} onChange={(event) => updateFilter('source', event.target.value)}>
+              <option value="">All available sources</option>
+              {SOURCES.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="job-work-mode">Work mode</label>
+            <select id="job-work-mode" value={jobFilters.work_mode} onChange={(event) => updateFilter('work_mode', event.target.value)}>
+              <option value="">Any work mode</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option><option value="onsite">On-site</option><option value="unknown">Not specified</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="job-category">Employment type</label>
+            <select id="job-category" value={jobFilters.category} onChange={(event) => updateFilter('category', event.target.value)}>
+              <option value="">Any type</option><option value="internship">Internship</option><option value="entry_level">Entry level</option><option value="job">Other roles</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="job-sort">Sort by</label>
+            <select id="job-sort" value={jobFilters.sort} onChange={(event) => updateFilter('sort', event.target.value)}>
+              <option value="relevance">Relevance & freshness</option><option value="recent">Posting date</option><option value="company">Company</option><option value="title">Role title</option>
+            </select>
+          </div>
         </div>
-        <div className="field"><label>Category</label>
-          <select value={jobFilters.category} onChange={(e)=>updateFilter('category', e.target.value)}>
-            <option value="">Any</option><option value="internship">Internship</option><option value="entry_level">Entry level</option><option value="job">Job</option>
-          </select>
-        </div>
-        <div className="field"><label>Sort</label>
-          <select value={jobFilters.sort} onChange={(e)=>updateFilter('sort', e.target.value)}>
-            <option value="recent">Most recent</option><option value="company">Company</option><option value="title">Title</option>
-          </select>
+        <div className="filter-toolbar-actions">
+          <label className="checkbox-field">
+            <input type="checkbox" checked={Boolean(jobFilters.include_expired)} onChange={(event) => updateFilter('include_expired', event.target.checked)} />
+            <span>Include listings not seen in sources for 45+ days</span>
+          </label>
+          <button className="btn btn-quiet btn-sm" type="button" onClick={() => setJobFilters({
+            source: '', location: '', country: '', skills: '', work_mode: '', category: '', sort: 'relevance', include_expired: false,
+          })}>Reset filters</button>
+          <button className="btn btn-secondary btn-sm" type="button" onClick={() => onSearch(null, { page: 1 })} disabled={jobsLoading}>Apply filters</button>
         </div>
       </div>
-      <label className="small muted" style={{ display:'inline-flex', gap:8, marginTop:8 }}>
-        <input type="checkbox" checked={!!jobFilters.include_expired} onChange={(e)=>updateFilter('include_expired', e.target.checked)} /> Include expired/old listings
-      </label>
 
       <ErrorMsg error={jobsErr} />
       {jobWarnings.length > 0 && <InfoMsg>{jobWarnings.join(' ')}</InfoMsg>}
-      {jobs.length > 0 && (
-        <div className="btn-row" style={{ marginTop: 10 }}>
-          <button className="btn btn-primary btn-sm" type="button" disabled={batchMatching} onClick={() => onMatchVisibleJobs(false)}>
-            {batchMatching ? 'Matching visible jobs...' : 'Match visible jobs'}
-          </button>
-          {matchErrors.visible && <span className="small" style={{ color: 'var(--danger, #b42318)' }}>{matchErrors.visible}</span>}
-        </div>
-      )}
-
-      {savedSearches?.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <div className="k">Saved searches</div>
-          <div className="chips" style={{ marginTop: 6 }}>
-            {savedSearches.map((s) => (
-              <span key={s.id} className="chip" style={{ display:'inline-flex', gap:6, alignItems:'center' }}>
-                <button type="button" className="btn-quiet" onClick={() => onApplySavedSearch(s)} title="Run saved search">{s.name || s.query}</button>
-                <button type="button" className="btn-quiet" onClick={() => onDeleteSavedSearch(s.id)} aria-label={`Delete ${s.name || s.query}`}>?</button>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {jobsSearched && <p className="body-6 muted result-summary">Showing {jobs.length} of {jobTotal} result{jobTotal === 1 ? '' : 's'} for {jobsSearched} (page {jobPage}/{totalPages}).</p>}
-
-      {jobsLoading && <SkeletonList count={3} />}
-
-      {!jobsLoading && jobs.length > 0 && (
-        <div className="results">
-          {jobs.map((job) => (
-            <article className="job-card" key={`${job.source}-${job.id}-${job.db_id || ''}`}>
-              <div className="job-card-head">
-                <div>
-                  <h3 className="title-2">{job.title}</h3>
-                  <div className="job-meta caption-3">
-                    <span>{job.company || 'Unknown company'}</span>
-                    <span>{job.location || 'Location not specified'}</span>
-                    <span>Source: {job.source}</span>
-                    {job.work_mode && <span>{job.work_mode}</span>}
-                    {job.posted_at && <span>Posted: {formatDate(job.posted_at)}</span>}
-                  </div>
-                </div>
-              </div>
-              {job.tags?.length > 0 && (
-                <div className="tags">{job.tags.slice(0, 8).map((tag, index) => <span className="tag caption-3" key={`${tag}-${index}`}>{tag}</span>)}</div>
-              )}
-              <p className="job-desc body-6">{(job.description || '').slice(0, 280)}{(job.description || '').length > 280 ? '...' : ''}</p>
-              <div className="card-actions">
-                <button className="btn btn-secondary btn-sm" type="button" onClick={() => openJobDetails(job)}>Details</button>
-                <button className="btn btn-secondary btn-sm" type="button" onClick={() => prepareJobAnalysis(job)}>Analyze fit</button>
-                <button className="btn btn-secondary btn-sm" type="button" onClick={() => saveJob(job)} disabled={savingJobId === job.id}>{savingJobId === job.id ? 'Saving...' : 'Save to tracker'}</button>
-                {(job.application_url || job.url) && <a className="btn btn-quiet btn-sm" href={job.application_url || job.url} target="_blank" rel="noreferrer">Open posting <ArrowSquareOut size={16} aria-hidden="true" /></a>}
-              </div>
-              {(() => {
-                const key = matchJobKey(job)
-                const match = matchResults[key]
-                const loading = matchLoadingIds[key]
-                const error = matchErrors[key]
-                return (
-                  <div className="match-panel" style={{ marginTop: 10, borderTop: '1px solid var(--border, #ddd)', paddingTop: 10 }}>
-                    <div className="btn-row">
-                      <button className="btn btn-primary btn-sm" type="button" disabled={loading || !job.db_id} onClick={() => onMatchJob(job, false)}>
-                        {loading ? 'Matching...' : match ? 'Match again' : 'Match job'}
-                      </button>
-                      {match && (
-                        <button className="btn btn-secondary btn-sm" type="button" disabled={loading} onClick={() => onMatchJob(job, true)}>Refresh match</button>
-                      )}
-                    </div>
-                    {error && <ErrorMsg error={error} />}
-                    {match && (
-                      <div style={{ marginTop: 8 }}>
-                        <div className="btn-row" style={{ alignItems: 'center' }}>
-                          <strong style={{ fontSize: 18 }}>{match.overall_score}/100</strong>
-                          <span className="chip">{String(match.match_category || '').replaceAll('_', ' ')}</span>
-                          {match.cached && <span className="caption-3 muted">Cached</span>}
-                          <span className="caption-3 muted">{match.ai_used ? 'AI-enhanced explanation' : 'Deterministic-only'}</span>
-                        </div>
-                        {match.ai_status === 'unavailable' && <InfoMsg>{match.ai_note || 'AI unavailable; deterministic matching remains active.'}</InfoMsg>}
-                        {match.match_category === 'insufficient_data' && <InfoMsg>Insufficient profile data. Add skills, education, projects, experience, location, or resume text for a stronger match.</InfoMsg>}
-                        <p className="body-6" style={{ marginTop: 8 }}>{match.explanation}</p>
-                        <div className="grid-2" style={{ gap: 8 }}>
-                          <div><strong className="small">Matched skills</strong><p className="small">{match.matching_skills?.length ? match.matching_skills.join(', ') : 'None identified'}</p></div>
-                          <div><strong className="small">Missing required skills</strong><p className="small">{match.missing_required_skills?.length ? match.missing_required_skills.join(', ') : 'None identified'}</p></div>
-                          <div><strong className="small">Missing preferred skills</strong><p className="small">{match.missing_preferred_skills?.length ? match.missing_preferred_skills.join(', ') : 'None identified'}</p></div>
-                          <div><strong className="small">Relevant projects</strong><p className="small">{match.relevant_projects?.length ? match.relevant_projects.join('; ') : 'No clear project evidence'}</p></div>
-                          <div><strong className="small">Relevant experience</strong><p className="small">{match.relevant_experience?.length ? match.relevant_experience.join('; ') : 'No clear experience evidence'}</p></div>
-                          <div><strong className="small">Eligibility concerns</strong><p className="small">{match.eligibility_concerns?.length ? match.eligibility_concerns.join('; ') : 'No explicit concerns detected; verify the original posting.'}</p></div>
-                        </div>
-                        <p className="small muted">Confidence: {match.confidence?.label || 'low'} ({Math.round((match.confidence?.overall || 0) * 100)}%). Profile completeness: {Math.round((match.confidence?.profile_completeness || 0) * 100)}%; job completeness: {Math.round((match.confidence?.job_completeness || 0) * 100)}%.</p>
-                        <details style={{ marginTop: 6 }}>
-                          <summary>Score breakdown</summary>
-                          <div style={{ marginTop: 6 }}>
-                            {(match.score_breakdown || []).map((component) => (
-                              <div key={component.key} className="small" style={{ marginBottom: 6 }}>
-                                <strong>{component.label}: {component.points_earned}/{component.points_possible} pts</strong>
-                                <span className="muted"> ({component.status})</span>
-                                {component.notes?.length > 0 && <div>{component.notes.join(' ')}</div>}
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      </div>
-                    )}
-                  </div>
-                )
-              })()}
-            </article>
+      {sourceStatuses.length > 0 && (
+        <div className="source-status-list" aria-live="polite" aria-label="Job source status">
+          {sourceStatuses.filter((source) => source.status !== 'not_requested').map((source) => (
+            <div className={`source-status source-status-${source.status}`} key={source.source}>
+              <span className="source-status-dot" aria-hidden="true" />
+              <strong>{source.source}</strong>
+              <span>{sourceStatusLabel(source)}</span>
+              {source.warning && <span className="source-status-warning">{source.warning}</span>}
+            </div>
           ))}
         </div>
       )}
 
-      {!jobsLoading && jobsSearched && totalPages > 1 && (
-        <div className="btn-row" style={{ marginTop: 12 }}>
-          <button className="btn btn-secondary btn-sm" type="button" disabled={jobPage <= 1} onClick={() => onSearch(null, { page: jobPage - 1, discover: false })}>Prev</button>
-          <span className="small muted">Page {jobPage} / {totalPages}</span>
-          <button className="btn btn-secondary btn-sm" type="button" disabled={jobPage >= totalPages} onClick={() => onSearch(null, { page: jobPage + 1, discover: false })}>Next</button>
+      {jobs.length > 0 && (
+        <div className="results-toolbar">
+          <div>
+            <p className="eyebrow caption-3">Opportunities</p>
+            <h3>{jobTotal.toLocaleString()} {jobTotal === 1 ? 'listing' : 'listings'}{jobsSearched ? ` for “${jobsSearched}”` : ''}</h3>
+          </div>
+          <button className="btn btn-secondary btn-sm" type="button" disabled={batchMatching || jobsLoading} onClick={() => onMatchVisibleJobs(false)}>
+            {batchMatching ? 'Matching visible jobs…' : 'Match visible jobs'}
+          </button>
+          {matchErrors.visible && <span className="small text-danger" role="status">{matchErrors.visible}</span>}
         </div>
       )}
 
-      {!jobsLoading && !jobsSearched && (
-        <EmptyState icon={MagnifyingGlass} title="Your next search starts here">Search above to discover internships from free public job sources.</EmptyState>
+      {jobsLoading && <div aria-live="polite" aria-busy="true"><p className="small muted">Checking available public sources and saved listings…</p><SkeletonList count={3} /></div>}
+
+      {!jobsLoading && jobs.length > 0 && (
+        <div className="job-results">
+          {jobs.map((job) => {
+            const key = matchJobKey(job)
+            const match = matchResults[key]
+            const loading = matchLoadingIds[key]
+            const error = matchErrors[key]
+            return (
+              <article className="opportunity-card" key={`${job.source}-${job.id}-${job.db_id || ''}`}>
+                <div className="opportunity-card-main">
+                  <div className="opportunity-heading">
+                    <div className="opportunity-avatar" aria-hidden="true">{(job.company || job.source || '?').slice(0, 1).toUpperCase()}</div>
+                    <div className="opportunity-title-wrap">
+                      <h3>{job.title}</h3>
+                      <p className="opportunity-company">{job.company || 'Company not specified'}</p>
+                      <div className="opportunity-meta">
+                        {job.location && <span><MapPin size={14} aria-hidden="true" />{job.location}</span>}
+                        {job.work_mode && job.work_mode !== 'unknown' && <span>{job.work_mode}</span>}
+                        {job.job_type && <span>{job.job_type}</span>}
+                      </div>
+                    </div>
+                    {match && <span className="match-pill"><strong>{match.overall_score}</strong><span>match</span></span>}
+                  </div>
+                  <div className="opportunity-source-row">
+                    <span className="source-badge">{job.source}</span>
+                    <span className="freshness-label"><Clock size={14} aria-hidden="true" />{resultFreshness(job)}</span>
+                    <span className="posted-date">{job.posted_at ? `Posted ${formatDate(job.posted_at)}` : 'Posting date not supplied'}</span>
+                  </div>
+                  {job.tags?.length > 0 && (
+                    <div className="tags" aria-label="Skills and categories">
+                      {job.tags.slice(0, 8).map((tag, index) => <span className="tag" key={`${tag}-${index}`}>{tag}</span>)}
+                    </div>
+                  )}
+                  <p className="job-desc body-6">{(job.description || '').slice(0, 360)}{(job.description || '').length > 360 ? '…' : ''}</p>
+                  <div className="opportunity-actions">
+                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => openJobDetails(job)}>View details</button>
+                    <button className="btn btn-secondary btn-sm" type="button" onClick={() => prepareJobAnalysis(job)}>Analyze fit</button>
+                    <button className="btn btn-primary btn-sm" type="button" onClick={() => saveJob(job)} disabled={savingJobId === job.id}>
+                      <BookmarkSimple size={16} aria-hidden="true" />{savingJobId === job.id ? 'Saving…' : 'Save to tracker'}
+                    </button>
+                    {(job.application_url || job.url) && (
+                      <a className="btn btn-quiet btn-sm" href={job.application_url || job.url} target="_blank" rel="noopener noreferrer">
+                        Original posting <ArrowSquareOut size={15} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="match-disclosure">
+                    <div className="match-disclosure-actions">
+                      <button className="btn btn-quiet btn-sm" type="button" disabled={loading || !job.db_id} onClick={() => onMatchJob(job, false)}>
+                        {loading ? 'Matching…' : match ? 'View match' : 'Match this job'}
+                      </button>
+                      {match && <button className="btn btn-quiet btn-sm" type="button" disabled={loading} onClick={() => onMatchJob(job, true)}>Refresh match</button>}
+                      {error && <span className="small text-danger" role="status">{error}</span>}
+                    </div>
+                    {match && <MatchSummary match={match} />}
+                  </div>
+                </div>
+              </article>
+            )
+          })}
+        </div>
       )}
 
-      {!jobsLoading && jobs.length === 0 && jobsSearched && (
-        <EmptyState icon={MagnifyingGlass} title="No results for that query">
-          {jobWarnings.length > 0 ? 'The job sources reported a problem. Try again shortly or use broader keywords.' : 'Try broader keywords or loosen filters.'}
+      {!jobsLoading && hasSearched && totalPages > 1 && (
+        <nav className="pagination" aria-label="Job results pages">
+          <button className="btn btn-secondary btn-sm" type="button" disabled={jobPage <= 1} onClick={() => onSearch(null, { page: jobPage - 1, discover: false })}>Previous</button>
+          <span aria-current="page">Page {jobPage} of {totalPages}</span>
+          <button className="btn btn-secondary btn-sm" type="button" disabled={jobPage >= totalPages} onClick={() => onSearch(null, { page: jobPage + 1, discover: false })}>Next</button>
+        </nav>
+      )}
+
+      {!jobsLoading && !hasSearched && (
+        <EmptyState icon={MagnifyingGlass} title="Start with any role or skill">
+          Search suggestions are optional. Type a custom title or keyword and press Search jobs to check available sources.
         </EmptyState>
       )}
 
-      {selectedJob && (
-        <div className="result-card" style={{ marginTop: 14 }}>
-          <div style={{ display:'flex', justifyContent:'space-between', gap:12, alignItems:'start' }}>
-            <div>
-              <h3>{selectedJob.title}</h3>
-              <p className="muted small">{selectedJob.company || 'Unknown company'} ? {selectedJob.location || 'Location not specified'} ? {selectedJob.source}</p>
-              <p className="small muted">Work mode: {selectedJob.work_mode || 'unknown'} {selectedJob.country ? `? Country: ${selectedJob.country}` : ''} {selectedJob.category ? `? Category: ${selectedJob.category}` : ''}</p>
-            </div>
-            <button className="btn btn-ghost btn-sm" type="button" onClick={() => setSelectedJob(null)}>Close</button>
-          </div>
-          {selectedJob.salary_text ? <p className="small"><strong>Compensation (source):</strong> {selectedJob.salary_text}</p> : null}
-          {selectedJob.required_skills?.length ? <p className="small"><strong>Skills:</strong> {selectedJob.required_skills.join(', ')}</p> : null}
-          <div className="divider" />
-          <p className="small" style={{ whiteSpace:'pre-wrap' }}>{(selectedJob.description || '').slice(0, 4000) || 'No description provided by source.'}</p>
-          <div className="btn-row" style={{ marginTop: 10 }}>
-            <button className="btn btn-secondary btn-sm" type="button" onClick={() => prepareJobAnalysis(selectedJob)}>Analyze fit</button>
-            <button className="btn btn-secondary btn-sm" type="button" onClick={() => saveJob(selectedJob)}>Save to tracker</button>
-            {(selectedJob.application_url || selectedJob.url) && <a className="btn btn-quiet btn-sm" href={selectedJob.application_url || selectedJob.url} target="_blank" rel="noreferrer"><BookmarkSimple size={16} aria-hidden="true" /> Original posting</a>}
-          </div>
-        </div>
+      {!jobsLoading && jobs.length === 0 && hasSearched && (
+        <EmptyState icon={MagnifyingGlass} title="No matching listings found">
+          {jobWarnings.length > 0
+            ? 'Some sources were unavailable. Try again later, change the filters, or search a broader phrase.'
+            : 'Try a broader keyword or remove a filter. Previously stored and source-fetched listings are shown separately above.'}
+        </EmptyState>
       )}
+
+      {savedSearches?.length > 0 && (
+        <section className="saved-searches" aria-labelledby="saved-searches-heading">
+          <div className="saved-searches-heading">
+            <h3 id="saved-searches-heading">Saved searches</h3>
+            <span>{savedSearches.length} saved</span>
+          </div>
+          <div className="saved-search-list">
+            {savedSearches.map((item) => (
+              <div className="saved-search-item" key={item.id}>
+                <button type="button" className="saved-search-run" onClick={() => onApplySavedSearch(item)}>
+                  <MagnifyingGlass size={16} aria-hidden="true" />
+                  <span><strong>{item.name || item.query || 'All roles'}</strong><small>{item.query || 'Any role'} · Saved filters</small></span>
+                  <CaretDown size={16} aria-hidden="true" />
+                </button>
+                <button type="button" className="icon-button" onClick={() => onDeleteSavedSearch(item.id)} aria-label={`Delete saved search ${item.name || item.query || item.id}`}>
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <dialog className="job-dialog" ref={dialogRef} aria-labelledby="job-detail-title" onClose={closeJobDetails} onCancel={(event) => {
+        event.preventDefault()
+        closeDetails()
+      }} onClick={(event) => {
+        if (event.target === dialogRef.current) closeDetails()
+      }}>
+        {selectedJob && (
+          <div className="job-dialog-content">
+            <div className="job-dialog-header">
+              <div>
+                <p className="eyebrow caption-3">Job details · {selectedJob.source}</p>
+                <h2 id="job-detail-title">{selectedJob.title}</h2>
+                <p className="opportunity-company">{selectedJob.company || 'Company not specified'}</p>
+              </div>
+              <button className="icon-button" type="button" autoFocus aria-label="Close job details" onClick={closeDetails}><X size={20} aria-hidden="true" /></button>
+            </div>
+            {jobDetailsLoading && <p className="small muted" role="status">Loading complete listing…</p>}
+            <div className="opportunity-meta job-dialog-meta">
+              {selectedJob.location && <span><MapPin size={15} aria-hidden="true" />{selectedJob.location}</span>}
+              {selectedJob.country && <span>{selectedJob.country}</span>}
+              {selectedJob.work_mode && <span>{selectedJob.work_mode}</span>}
+              {selectedJob.job_type && <span>{selectedJob.job_type}</span>}
+              {selectedJob.posted_at && <span>Posted {formatDate(selectedJob.posted_at)}</span>}
+            </div>
+            <p className="small muted">{resultFreshness(selectedJob)} · Original source: {selectedJob.source}</p>
+            {selectedJob.salary_text && <p className="job-detail-salary"><strong>Compensation as listed</strong><span>{selectedJob.salary_text}</span></p>}
+            {selectedJob.required_skills?.length > 0 && (
+              <section className="job-detail-section">
+                <h3>Skills listed by the source</h3>
+                <div className="tags">{selectedJob.required_skills.map((skill) => <span className="tag" key={skill}>{skill}</span>)}</div>
+              </section>
+            )}
+            <section className="job-detail-section">
+              <h3>Available description</h3>
+              <p className="job-detail-description">{selectedJob.description || 'The source did not provide a description.'}</p>
+            </section>
+            <section className="job-detail-section">
+              <h3>Profile match</h3>
+              {detailMatch ? <MatchSummary match={detailMatch} /> : <p className="small muted">Match this job to view skills evidence, missing skills, eligibility notes, and score details.</p>}
+            </section>
+            <div className="job-dialog-actions">
+              <button className="btn btn-secondary" type="button" onClick={() => {
+                closeDetails()
+                prepareJobAnalysis(selectedJob)
+              }}>Analyze fit</button>
+              <button className="btn btn-primary" type="button" onClick={() => saveJob(selectedJob)} disabled={savingJobId === selectedJob.id}>
+                <BookmarkSimple size={17} aria-hidden="true" />{savingJobId === selectedJob.id ? 'Saving…' : 'Add to tracker'}
+              </button>
+              {(selectedJob.application_url || selectedJob.url) && (
+                <a className="btn btn-quiet" href={selectedJob.application_url || selectedJob.url} target="_blank" rel="noopener noreferrer">
+                  Open original posting <ArrowSquareOut size={17} aria-hidden="true" />
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+      </dialog>
     </section>
   )
 }

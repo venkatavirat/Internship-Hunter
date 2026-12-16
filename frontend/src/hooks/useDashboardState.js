@@ -16,6 +16,25 @@ const emptyProfile = {
   certifications: '',
 }
 
+const ROLE_SUGGESTIONS = [
+  'Software Engineering Intern',
+  'Frontend Developer',
+  'Backend Developer',
+  'Full Stack Developer',
+  'Python Developer',
+  'Java Developer',
+  'Data Analyst',
+  'Data Scientist',
+  'Machine Learning Intern',
+  'AI Engineer',
+  'Cybersecurity Intern',
+  'Cloud Engineer',
+  'DevOps Engineer',
+  'UI/UX Designer',
+  'Product Management Intern',
+  'Business Analyst',
+]
+
 function profileToForm(profile) {
   return {
     name: profile.name || '',
@@ -82,23 +101,31 @@ export function useDashboardState(setTab) {
   const [profileErr, setProfileErr] = useState('')
   const [profileSaving, setProfileSaving] = useState(false)
 
-  const [query, setQuery] = useState('software engineering intern')
+  const [query, setQuery] = useState('')
+  const [jobSuggestions, setJobSuggestions] = useState([])
+  const [suggestionErr, setSuggestionErr] = useState('')
+  const [sourceStatuses, setSourceStatuses] = useState([])
   const [jobs, setJobs] = useState([])
   const [jobsLoading, setJobsLoading] = useState(false)
   const [jobsErr, setJobsErr] = useState('')
   const [jobWarnings, setJobWarnings] = useState([])
   const [jobsSearched, setJobsSearched] = useState('')
+  const [hasSearched, setHasSearched] = useState(false)
   const [savingJobId, setSavingJobId] = useState(null)
-  const [jobFilters, setJobFilters] = useState({ source: '', location: '', country: '', work_mode: '', category: '', sort: 'recent', include_expired: false })
+  const [jobFilters, setJobFilters] = useState({ source: '', location: '', country: '', skills: '', work_mode: '', category: '', sort: 'relevance', include_expired: false })
   const [jobPage, setJobPage] = useState(1)
   const [jobTotal, setJobTotal] = useState(0)
   const [savedSearches, setSavedSearches] = useState([])
   const [selectedJob, setSelectedJob] = useState(null)
+  const [jobDetailsLoading, setJobDetailsLoading] = useState(false)
+  const jobDetailsRequestVersionRef = useRef(0)
   const [matchResults, setMatchResults] = useState({})
   const [matchLoadingIds, setMatchLoadingIds] = useState({})
   const [matchErrors, setMatchErrors] = useState({})
   const [batchMatching, setBatchMatching] = useState(false)
   const matchRequestVersionRef = useRef(0)
+  const searchRequestVersionRef = useRef(0)
+  const suggestionRequestVersionRef = useRef(0)
 
   const [jdText, setJdText] = useState('')
   const [analyzeResume, setAnalyzeResume] = useState('')
@@ -159,6 +186,32 @@ export function useDashboardState(setTab) {
     }
     if (setError) setError(error.message)
   }, [])
+
+  useEffect(() => {
+    const text = query.trim()
+    const requestVersion = ++suggestionRequestVersionRef.current
+    if (text.length < 2) {
+      setJobSuggestions([])
+      setSuggestionErr('')
+      return undefined
+    }
+
+    const timer = window.setTimeout(async () => {
+      setSuggestionErr('')
+      try {
+        const suggestions = await api.jobSuggestions(text)
+        if (requestVersion === suggestionRequestVersionRef.current) {
+          setJobSuggestions(Array.isArray(suggestions) ? suggestions : [])
+        }
+      } catch (error) {
+        if (requestVersion === suggestionRequestVersionRef.current) {
+          setJobSuggestions([])
+          handleApiError(error, setSuggestionErr)
+        }
+      }
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [handleApiError, query])
 
   const loadAiStatus = useCallback(async () => {
     const epoch = authEpochRef.current
@@ -242,10 +295,10 @@ export function useDashboardState(setTab) {
     try {
       const data = await api.listSavedSearches()
       setSavedSearches(Array.isArray(data) ? data : [])
-    } catch {
-      // non-fatal
+    } catch (error) {
+      handleApiError(error, setJobsErr)
     }
-  }, [])
+  }, [handleApiError])
 
   useEffect(() => {
     api.health().then(setHealth).catch((error) => setHealthError(error.message))
@@ -413,32 +466,35 @@ export function useDashboardState(setTab) {
   async function onSearch(event, overrides = {}) {
     event?.preventDefault?.()
     const q = (overrides.query ?? query).trim()
-    if (!q) {
-      setJobsErr('Enter search keywords, for example "python intern".')
-      return
-    }
+    const requestVersion = ++searchRequestVersionRef.current
     const nextPage = overrides.page ?? 1
     const filters = { ...jobFilters, ...(overrides.filters || {}) }
     setJobsLoading(true)
     setJobsErr('')
     setJobWarnings([])
+    setSourceStatuses([])
+    setJobsSearched(q)
+    setHasSearched(true)
     try {
       const data = await api.searchJobs(q, { ...filters, page: nextPage, limit: 20, discover: overrides.discover ?? true })
+      if (requestVersion !== searchRequestVersionRef.current) return
       const visibleJobs = data.results || []
       setJobs(visibleJobs)
       void loadPersistedMatches(visibleJobs)
       setJobsSearched(data.query || q)
       setJobWarnings(data.warnings || [])
+      setSourceStatuses(data.source_statuses || [])
       setJobTotal(data.total || 0)
       setJobPage(data.page || nextPage)
       if (overrides.query !== undefined) setQuery(overrides.query)
       if (overrides.filters) setJobFilters(filters)
     } catch (error) {
+      if (requestVersion !== searchRequestVersionRef.current) return
       handleApiError(error, setJobsErr)
       setJobs([])
       setJobTotal(0)
     } finally {
-      setJobsLoading(false)
+      if (requestVersion === searchRequestVersionRef.current) setJobsLoading(false)
     }
   }
 
@@ -446,7 +502,7 @@ export function useDashboardState(setTab) {
     const name = window.prompt('Name this saved search:', query.trim() || 'Saved search')
     if (!name) return
     try {
-      await api.createSavedSearch({ name: name.trim(), query: query.trim() || 'intern', filters: jobFilters })
+      await api.createSavedSearch({ name: name.trim(), query: query.trim(), filters: jobFilters })
       await loadSavedSearches()
     } catch (error) {
       handleApiError(error, setJobsErr)
@@ -454,9 +510,9 @@ export function useDashboardState(setTab) {
   }
 
   async function onApplySavedSearch(item) {
-    setQuery(item.query || 'intern')
-    setJobFilters({ source: '', location: '', country: '', work_mode: '', category: '', sort: 'recent', include_expired: false, ...(item.filters || {}) })
-    await onSearch(null, { query: item.query || 'intern', filters: item.filters || {}, page: 1, discover: false })
+    setQuery(item.query || '')
+    setJobFilters({ source: '', location: '', country: '', skills: '', work_mode: '', category: '', sort: 'relevance', include_expired: false, ...(item.filters || {}) })
+    await onSearch(null, { query: item.query || '', filters: item.filters || {}, page: 1, discover: false })
   }
 
   async function onDeleteSavedSearch(id) {
@@ -469,16 +525,27 @@ export function useDashboardState(setTab) {
   }
 
   async function openJobDetails(job) {
-    try {
-      if (job.db_id) {
-        const full = await api.getJob(job.db_id)
-        setSelectedJob(full)
-      } else {
-        setSelectedJob(job)
-      }
-    } catch {
-      setSelectedJob(job)
+    const requestVersion = ++jobDetailsRequestVersionRef.current
+    setSelectedJob(job)
+    if (!job.db_id) {
+      setJobDetailsLoading(false)
+      return
     }
+    setJobDetailsLoading(true)
+    try {
+      const full = await api.getJob(job.db_id)
+      if (requestVersion === jobDetailsRequestVersionRef.current) setSelectedJob(full)
+    } catch (error) {
+      if (requestVersion === jobDetailsRequestVersionRef.current) handleApiError(error, setJobsErr)
+    } finally {
+      if (requestVersion === jobDetailsRequestVersionRef.current) setJobDetailsLoading(false)
+    }
+  }
+
+  function closeJobDetails() {
+    jobDetailsRequestVersionRef.current += 1
+    setSelectedJob(null)
+    setJobDetailsLoading(false)
   }
 
   function prepareJobAnalysis(job) {
@@ -836,13 +903,16 @@ export function useDashboardState(setTab) {
   }, [health, healthError])
 
   return {
+    setTab,
     health, healthError, aiStatus,
     aiStatusDetail, aiStatusLoading, aiStatusErr, loadAiStatus,
     authRequired, authUser, setAuthUser, authPass, setAuthPass, authError, authLoading, onSubmitAuth,
     profile, setProfile, profileMsg, profileErr, profileSaving, onSaveProfile,
-    query, setQuery, jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, savingJobId, onSearch, prepareJobAnalysis, saveJob,
+    query, setQuery, jobSuggestions, suggestionErr, roleSuggestions: ROLE_SUGGESTIONS, sourceStatuses,
+    jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, hasSearched, savingJobId, onSearch, prepareJobAnalysis, saveJob,
     matchResults, matchLoadingIds, matchErrors, batchMatching, matchJobKey, onMatchJob, onMatchVisibleJobs,
-    jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, loadSavedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch, selectedJob, setSelectedJob, openJobDetails,
+    jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, loadSavedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch,
+    selectedJob, setSelectedJob, jobDetailsLoading, openJobDetails, closeJobDetails,
     jdText, setJdText, analyzeResume, setAnalyzeResume, analyzeSkills, setAnalyzeSkills, analyzeInterests, setAnalyzeInterests,
     analysis, analyzeLoading, analyzeErr, onAnalyze, saveAnalysisToTracker,
     resumeTargetRole, setResumeTargetRole, resumeJd, setResumeJd, resumeText, setResumeText,

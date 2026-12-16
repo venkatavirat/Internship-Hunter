@@ -12,12 +12,19 @@ Path("./test_internship_hunter.db").unlink(missing_ok=True)
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import make_url
+import httpx
 
 import app.db as db_module
 from app.db import _configured_database_url, _normalize_db_url, configure_engine, init_db
 from app.main import app
 from app.models.schemas import AnalyzeResponse, ResumeAssistResponse, ResumeVersionOut, SkillGapItem, SuitabilityResult
 from app.services import ai_policy, ai_service, ai_usage, job_service
+from app.models.schemas import JobSourceStatusOut
+import app.routers.jobs as jobs_router
+from app.services.job_sources.arbeitnow import normalize_arbeitnow
+from app.services.job_sources.common import fetch_json, normalize_url
+from app.services.job_sources.jobicy import normalize_jobicy
+from app.services.job_sources.remotive import normalize_remotive
 from app.services.ai_errors import AIFreePolicyError
 
 
@@ -243,9 +250,81 @@ def test_application_validation():
     assert client.post("/api/applications", json={"title": "Intern", "match_score": 101}).status_code == 422
 
 
+def test_public_source_normalizers_handle_representative_payloads():
+    remotive = normalize_remotive({
+        "id": 101,
+        "title": "Backend Intern",
+        "company_name": "Acme",
+        "url": "https://example.com/role?utm_source=test",
+        "candidate_required_location": "Remote - Worldwide",
+        "description": "<p>Build Python APIs.</p>",
+        "tags": ["Python", "API"],
+        "job_type": "full_time",
+        "salary": "",
+        "publication_date": "2026-01-01",
+    })
+    assert remotive["source"] == "remotive"
+    assert remotive["work_mode"] == "remote"
+    assert remotive["url"] == normalize_url("https://example.com/role")
+    assert "Python" in remotive["required_skills"]
+
+    arbeitnow = normalize_arbeitnow({
+        "slug": "backend-intern",
+        "title": "Backend Intern",
+        "company_name": "Acme",
+        "url": "https://example.com/arbeitnow",
+        "location": "Berlin",
+        "remote": False,
+        "description": "Use Java and SQL.",
+        "tags": ["Java"],
+        "job_types": ["Internship"],
+        "created_at": "2026-01-02",
+    })
+    assert arbeitnow["country"] == ""
+    assert arbeitnow["category"] == "internship"
+    assert arbeitnow["work_mode"] == "unknown"
+
+    jobicy = normalize_jobicy({
+        "id": 55,
+        "jobTitle": "Data Analyst Intern",
+        "companyName": "Data Co",
+        "jobUrl": "https://example.com/jobicy",
+        "jobGeo": "Remote",
+        "jobIndustry": ["Data"],
+        "jobType": ["Internship"],
+        "jobDescription": "Use SQL and Excel.",
+        "pubDate": "2026-01-03",
+    })
+    assert jobicy["source"] == "jobicy"
+    assert jobicy["work_mode"] == "remote"
+    assert jobicy["category"] == "internship"
+
+
+def test_fetch_json_isolates_rate_limit_and_invalid_json():
+    async def run():
+        def handler(request):
+            if "rate" in str(request.url):
+                return httpx.Response(429, headers={"Retry-After": "120"})
+            return httpx.Response(200, content=b"not-json", headers={"content-type": "text/plain"})
+
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http:
+            data, warning = await fetch_json(http, "Remotive", "https://example.com/rate")
+            assert data is None
+            assert "429" not in warning
+            assert "rate-limited" in warning
+            assert "Retry after 120" in warning
+
+            data, warning = await fetch_json(http, "Arbeitnow", "https://example.com/json")
+            assert data is None
+            assert "invalid JSON" in warning
+
+    asyncio.run(run())
+
+
 def test_jobs_search_persists_and_normalizes(monkeypatch):
-    async def fake_fetch(*, query, limit):
-        return [
+    async def fake_discover(db, *, query, limit, location="", country="", source=""):
+        jobs = [
             {
                 "external_id": "1",
                 "source": "remotive",
@@ -265,9 +344,17 @@ def test_jobs_search_persists_and_normalizes(monkeypatch):
                 "category": "internship",
                 "dedupe_key": "url::https://example.com/jobs/1",
             }
-        ], ["Remotive is temporarily unavailable; results may be incomplete."]
+        ]
+        created, fresh_keys = job_service._upsert_jobs(db, jobs)
+        db.commit()
+        return (
+            created,
+            ["Remotive is temporarily unavailable; results may be incomplete."],
+            [JobSourceStatusOut(source="remotive", status="partial", result_count=1, warning="Remotive is temporarily unavailable")],
+            fresh_keys,
+        )
 
-    monkeypatch.setattr(job_service, "_fetch_normalized", fake_fetch)
+    monkeypatch.setattr(jobs_router, "discover_and_store_jobs_with_status", fake_discover)
     r = client.get("/api/jobs/search", params={"q": "python intern", "limit": 5})
     assert r.status_code == 200
     data = r.json()
@@ -284,12 +371,12 @@ def test_jobs_search_persists_and_normalizes(monkeypatch):
     assert r2.status_code == 200
     assert r2.json()["total"] == 1
 
-    assert client.get("/api/jobs/search", params={"q": ""}).status_code == 422
+    assert client.get("/api/jobs/search", params={"q": ""}).status_code == 200
 
 
 def test_jobs_filters_saved_search_and_detail(monkeypatch):
-    async def fake_fetch(*, query, limit):
-        return [
+    async def fake_discover(db, *, query, limit, location="", country="", source=""):
+        jobs = [
             {
                 "external_id": "r1", "source": "remotive", "title": "Backend Intern unique2", "company": "Acme",
                 "location": "Berlin", "country": "Germany", "work_mode": "onsite", "url": "https://example.com/r1",
@@ -304,9 +391,17 @@ def test_jobs_filters_saved_search_and_detail(monkeypatch):
                 "required_skills": ["react"], "salary_text": "", "posted_at": "2026-01-02", "job_type": "internship", "category": "internship",
                 "dedupe_key": "url::https://example.com/a1",
             },
-        ], []
+        ]
+        created, fresh_keys = job_service._upsert_jobs(db, jobs)
+        db.commit()
+        return (
+            created,
+            [],
+            [JobSourceStatusOut(source="remotive", status="available", result_count=2)],
+            fresh_keys,
+        )
 
-    monkeypatch.setattr(job_service, "_fetch_normalized", fake_fetch)
+    monkeypatch.setattr(jobs_router, "discover_and_store_jobs_with_status", fake_discover)
     r = client.get("/api/jobs/search", params={"q": "unique2", "limit": 10})
     assert r.status_code == 200
     data = r.json()

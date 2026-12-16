@@ -22,6 +22,7 @@ export default function ResumePanel({ state }) {
     onDownloadTailoredPdf,
     onDownloadTailoredDocx,
     resumeStructured,
+    resumeFilename,
     applyExtractedToProfile,
     resumeVersions,
     resumeVersionsLoading,
@@ -41,7 +42,7 @@ export default function ResumePanel({ state }) {
   useEffect(() => { loadResumeVersions?.() }, [loadResumeVersions])
 
   return (
-    <section className="dashboard-panel">
+    <section className="dashboard-panel" aria-busy={resumeLoading || resumeUploadLoading || resumeDownloading}>
       <PanelHeader
         eyebrow="Resume"
         title="Resume & profile extraction"
@@ -81,7 +82,11 @@ export default function ResumePanel({ state }) {
               onChange={onResumeUpload}
             />
             <p className="note" role="status">
-              {resumeUploadLoading ? 'Extracting resume…' : 'Extraction is deterministic. Review before saving; scanned/image PDFs may need manual paste.'}
+              {resumeUploadLoading
+                ? 'Extracting resume…'
+                : resumeFilename
+                  ? `Selected file: ${resumeFilename}. Review extracted text and fields before saving.`
+                  : 'Extraction is deterministic. Review before saving; scanned/image PDFs may need manual paste.'}
             </p>
           </div>
           <div className="field">
@@ -114,7 +119,7 @@ export default function ResumePanel({ state }) {
           <p className="note">Profile downloads use saved profile information only. The job description can reorder sections, but AI output is never inserted into the files.</p>
         </form>
 
-        <div>
+        <div className="resume-results" aria-live="polite">
           {resumeStructured ? (
             <div className="result-card" style={{ marginBottom: 12 }}>
               <h3>Extracted fields (review)</h3>

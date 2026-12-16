@@ -12,9 +12,9 @@ The project contains six feature areas and has passed a consolidated local verif
 - Frontend: React + Vite with BrowserRouter routes `/`, `/app`, `/privacy`, `/terms`, and a custom 404.
 - Deployment configuration: Vercel Services definitions and `/api` rewrites are present. No deployment or protected-production check was performed for Feature 6.
 - AI: provider integrations and strict ₹0 safeguards are implemented. No provider was live-tested in the current acceptance run, and no credentials were read. Historical provider observations are separately labeled below.
-- Job data: the app integrates free public Remotive, Arbeitnow, and best-effort Jobicy sources. A read-only live backend fetch normalized 8 Remotive and 42 Arbeitnow listings without warnings; the Jobicy endpoint responded but produced no normalized result in that sample.
+- Job data: the app integrates documented public Remotive, Arbeitnow, and Jobicy sources through independent adapters. Adzuna and USAJOBS remain credentialed/unintegrated; partner-only or prohibited scraping sources are not used.
 - Automation: safe discovery/evaluation and human-review queue. The app does not submit real external applications.
-- Current local verification: backend **60 passed**, Python compilation passed, frontend lint/build passed, and Playwright **6 passed**. Five browser workflows use mocks; one uses a local API and temporary SQLite for resume/profile workflows.
+- Current redesign verification: backend **62 passed**, Python compilation passed, and frontend lint/build passed. Existing Playwright files are untouched and Playwright execution is paused for this implementation phase.
 - Production readiness is not certified: live providers, PostgreSQL, hosted Actions, deployment protection, and production runtime remain unverified.
 
 ## Architecture

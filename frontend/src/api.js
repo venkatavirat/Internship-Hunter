@@ -72,18 +72,23 @@ export const api = {
   searchJobs: (q, opts = {}) => {
     const o = (typeof opts === 'number') ? { limit: opts } : (opts || {});
     const params = new URLSearchParams();
-    params.set('q', q || 'intern');
+    params.set('q', q || '');
     params.set('limit', String(o.limit ?? 20));
     params.set('page', String(o.page ?? 1));
     if (o.source) params.set('source', o.source);
     if (o.location) params.set('location', o.location);
     if (o.country) params.set('country', o.country);
+    if (o.skills) params.set('skills', o.skills);
     if (o.work_mode) params.set('work_mode', o.work_mode);
     if (o.category) params.set('category', o.category);
     if (o.sort) params.set('sort', o.sort);
     if (o.include_expired) params.set('include_expired', 'true');
     if (o.discover === false) params.set('discover', 'false');
     return request(`/jobs/search?${params.toString()}`);
+  },
+  jobSuggestions: (q, opts = {}) => {
+    const params = new URLSearchParams({ q, limit: String(opts.limit ?? 8) });
+    return request(`/jobs/suggestions?${params.toString()}`);
   },
   getJob: (id) => request(`/jobs/${id}`),
   matchJob: (id, payload = {}) => request(`/jobs/${id}/match`, { method: 'POST', body: JSON.stringify(payload) }),
