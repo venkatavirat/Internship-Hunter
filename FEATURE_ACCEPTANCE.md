@@ -8,7 +8,7 @@ Acceptance is based on recorded evidence. Local mock-based checks do not prove l
 |---|---|---|
 | 1. Resume and candidate profile system | **NOT ACCEPTED** | Core flows exist, but real PDF/browser upload and tailored download verification are incomplete; tailoring is not fully grounded in verified structured profile fields. |
 | 2. Job discovery and management | **LOCALLY VERIFIED** | Existing API/UI and prior local E2E evidence are documented below. Live source availability and live PostgreSQL migration remain unverified. |
-| 3. AI job matching and scoring | **IMPLEMENTED; acceptance pending verified push** | Current review and full local verification evidence below. |
+| 3. AI job matching and scoring | **COMPLETE / ACCEPTED** | Pushed to `origin/main` as `557bedff8725d2cc8d78252492ea4738fb56a127`; remote head verified. |
 | 4. Application tracking | **PARTIAL; next roadmap feature** | Basic tracker CRUD exists; lifecycle and matching integration need review and implementation. |
 
 ## Feature 1 — Resume and candidate profile system
@@ -29,7 +29,7 @@ Limitations: live upstream availability and live Supabase/PostgreSQL migration w
 
 ## Feature 3 — AI job matching and scoring
 
-**Status: IMPLEMENTED; acceptance pending verified push.**
+**Status: COMPLETE / ACCEPTED** (commit `557bedff8725d2cc8d78252492ea4738fb56a127`, pushed to `origin/main`; remote head verified).
 
 ### Behavior reviewed
 
@@ -53,8 +53,6 @@ Limitations: live upstream availability and live Supabase/PostgreSQL migration w
 - Frontend: `npm run -s build` — **passed**.
 - Playwright: `npm run test:e2e -- --reporter=line` — **3 passed**. Covers individual match, refresh, batch match, reload persistence, profile/job cache invalidation, incomplete profile, deterministic fallback, Discover filters/pagination/saved searches/details/tracker, and TXT resume extraction UI. API responses are deterministic mocks; this is browser integration evidence, not live API/provider verification.
 - No live AI provider calls, live PostgreSQL migration, production deployment, or real application submission was performed.
-
-After the Feature 3 push succeeds, replace the pending status with **COMPLETE / ACCEPTED** and record the pushed commit hash and confirmed verification evidence.
 
 ## Feature 4 — Application tracking
 

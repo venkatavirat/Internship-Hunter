@@ -4,7 +4,7 @@
 
 - **Feature 1 — Resume and candidate profile:** not accepted. The core profile/resume flows exist, but real PDF/browser upload and tailored download verification remain incomplete, and tailoring has not been proven to use only verified structured profile fields.
 - **Feature 2 — Job discovery and management:** locally verified. Prior local E2E evidence covers mocked sources; live upstream availability and live PostgreSQL migration are not verified here.
-- **Feature 3 — AI job matching and scoring:** implementation reviewed and locally verified; acceptance is pending the authorized push and remote verification.
+- **Feature 3 — AI job matching and scoring:** complete and accepted; commit `557bedff8725d2cc8d78252492ea4738fb56a127` is confirmed on `origin/main`.
 - **Feature 4 — Application tracking:** partial existing tracker; next roadmap feature to implement after Feature 3 is accepted and pushed.
 
 Features 1–3 are not all accepted: Feature 1's documented acceptance gaps remain. No unsupported acceptance claim is made.
@@ -31,7 +31,7 @@ The Playwright workflows use deterministic mocked API responses. They cover indi
 - Feature 1 acceptance gaps listed above remain.
 - Free provider quotas/model availability may change; matching falls back to deterministic results. No paid API, credits, subscription, trial, or automatic billing was enabled.
 - No real internship application was submitted; no CAPTCHA, OTP, authentication, or anti-bot protection was bypassed.
-- Feature 3's push and remote verification are not yet recorded. Update this status with the actual commit hash and confirmed remote result after pushing.
+- Live provider calls, live PostgreSQL migration, and production deployment remain unverified; the push itself is confirmed at the commit above.
 
 ## Next roadmap feature
 
