@@ -8,17 +8,31 @@ on:
 jobs:
   run-discovery:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Trigger automation run
         env:
           APP_URL: ${{ secrets.APP_URL }}
           AUTOMATION_SECRET: ${{ secrets.AUTOMATION_SECRET }}
+        shell: bash
         run: |
           if [ -z "$APP_URL" ] || [ -z "$AUTOMATION_SECRET" ]; then
-            echo "Missing APP_URL or AUTOMATION_SECRET repository secrets; skipping."
-            exit 0
+            echo "::error::Missing APP_URL or AUTOMATION_SECRET repository secrets."
+            exit 1
           fi
-          curl -fsS -X POST "$APP_URL/api/automation/run" \
+
+          APP_URL="${APP_URL%/}"
+          response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 300 \
+            -X POST "$APP_URL/api/automation/run" \
             -H "Content-Type: application/json" \
             -H "X-Automation-Secret: $AUTOMATION_SECRET" \
-            -d '{"query":"software engineering intern","limit":10}'
+            -d '{"query":"software engineering intern","limit":10}')"
+
+          if ! printf '%s' "$response" | jq -e '(.run.status == "completed" or .run.status == "skipped" or .run.status == "stopped") and (.run.submitted == 0)' >/dev/null; then
+            echo "::error::Automation endpoint returned an unsuccessful or unsafe run response."
+            exit 1
+          fi
+
+          printf '%s' "$response" | jq -r '.run | "Automation run \(.status): discovered \(.discovered), evaluated \(.evaluated), queued \(.queued), submitted \(.submitted), failed \(.failed)."'

@@ -8,7 +8,7 @@ export default function AutomationPanel({ state }) {
     automationErr, automationMsg, loadAutomation, onSaveAutomationSettings, onRunAutomation,
     onPauseAutomation, onResumeAutomation, onStopAutomation,
   } = state
-  const s = automation?.settings || automationSettings
+  const s = automationSettings
   const counts = automation?.counts || {}
 
   return (

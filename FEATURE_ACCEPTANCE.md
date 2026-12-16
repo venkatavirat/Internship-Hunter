@@ -10,6 +10,7 @@ Acceptance is based on recorded evidence. Local mock-based checks do not prove l
 | 2. Job discovery and management | **LOCALLY VERIFIED** | Existing API/UI and prior local E2E evidence are documented below. Live source availability and live PostgreSQL migration remain unverified. |
 | 3. AI job matching and scoring | **COMPLETE / ACCEPTED** | Pushed to `origin/main` as `557bedff8725d2cc8d78252492ea4738fb56a127`; remote head verified. |
 | 4. Application tracking | **COMPLETE / ACCEPTED** | Tracker create/view/edit, URL duplicate handling, persistence, timestamps, and Feature 3 score synchronization passed local backend and mocked-browser checks. |
+| 5. Automation & scheduling | **COMPLETE / ACCEPTED (LOCAL)** | Safe discovery/evaluation, human-review queue, guarded scheduling, and stop/pause behavior passed backend and mocked-browser checks. Hosted scheduled execution remains unverified. |
 
 ## Feature 1 — Resume and candidate profile system
 
@@ -75,6 +76,22 @@ This is the exact next feature named in the project roadmap. Existing tracker CR
 
 Feature 4 is **complete and accepted** based on these local tests. Feature 1 remains **not accepted**; Feature 2 remains **locally verified**; Feature 3 remains **complete / accepted**.
 
-## Feature 5 roadmap status
+## Feature 5 — Automation & scheduling
 
-The repository's acceptance roadmap defines Features 1–4 but does not state Feature 5 requirements. `PROJECT.md` is a descriptive product inventory, and its existing Profile and Automation items do not specify a next numbered feature or a new scope; no matching GitHub issue or pull request was found. Feature 5 implementation is therefore **not started** rather than guessed. A roadmap/PRD requirement is needed to continue without inventing scope or overlapping Feature 1.
+**Status: COMPLETE / ACCEPTED (LOCAL).** Implemented the Feature 5 scope supplied by the user from `ANTIGRAVITY_HANDOVER.md`, Section H. That handover file is not present in the repository, so the user-provided requirements were the implementation source; no additional behavior was inferred.
+
+### Completed implementation
+
+- Scheduled discovery requires a configured `AUTOMATION_SECRET`; the hosted workflow fails clearly if either `APP_URL` or `AUTOMATION_SECRET` is absent, calls only the discovery/evaluation endpoint, validates the response, and fails on unsuccessful runs or any non-zero `submitted` count.
+- A valid automation secret authorizes only `/automation/run` and identifies that request as scheduled. Dashboard settings, status, pause/resume, and emergency-stop controls continue to require application authentication. Invalid/missing scheduler credentials do not silently become unauthenticated scheduled access.
+- Emergency stop blocks work; paused runs and disabled scheduled runs are skipped before external discovery. Settings are rechecked while processing and before queueing.
+- Automation uses existing discovery and suitability evaluation, then places eligible jobs in the human-review queue. It never submits an application or bypasses login, CAPTCHA, OTP, or anti-bot controls. Existing free-only provider routing is unchanged.
+- Dashboard settings remain editable and synchronize after save/control actions; failed, stopped, and skipped results are surfaced distinctly.
+
+### Verification evidence and limitations
+
+- Backend: `python -m pytest -q` — **54 passed**, including scheduler-secret enforcement, separation from dashboard controls, manual-vs-scheduled run classification, disabled/paused gates, and no submissions.
+- Frontend: `npm run -s lint` — **passed**; `npm run -s build` — **passed**.
+- Playwright: `npm run -s test:e2e -- --reporter=line` — **5 passed**. Mocked browser workflows cover settings edits, human-review queue counts, empty state, manual run, pause/resume, emergency stop, and Feature 1–4 regression flows. External providers and API responses are mocked; this does not prove live provider behavior.
+- Workflow YAML parsed locally and its schedule/dispatch triggers were verified. The GitHub Actions workflow has not completed a hosted run; repository secrets and a live `APP_URL` were not inspected or assumed.
+- Live scheduled execution, production behavior, live upstream availability, and live database migration remain unverified. No paid provider path was added; no real application was submitted.

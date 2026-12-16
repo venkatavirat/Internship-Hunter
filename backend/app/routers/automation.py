@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from fastapi.security import HTTPBasicCredentials
 from sqlalchemy.orm import Session
 
-from ..auth import auth_or_automation_secret, security
+from ..auth import auth_or_automation_secret, require_app_auth, security
 from ..db import get_db
 from ..models.schemas import AutomationRunRequest, AutomationRunResult, AutomationSettingsIn, AutomationSettingsOut, AutomationStatusOut
 from ..services.automation_service import build_status, get_or_create_settings, log_event, run_discovery_and_automation
@@ -11,11 +11,15 @@ from ..services.automation_service import build_status, get_or_create_settings, 
 router = APIRouter()
 
 
-def _require_access(
+def _require_access(credentials: HTTPBasicCredentials | None = Depends(security)) -> None:
+    require_app_auth(credentials)
+
+
+def _require_run_access(
     x_automation_secret: str | None = Header(default=None),
     credentials: HTTPBasicCredentials | None = Depends(security),
-):
-    auth_or_automation_secret(x_automation_secret, credentials)
+) -> bool:
+    return auth_or_automation_secret(x_automation_secret, credentials)
 
 
 @router.get('/automation/status', response_model=AutomationStatusOut, dependencies=[Depends(_require_access)])
@@ -35,9 +39,14 @@ def update_automation_settings(payload: AutomationSettingsIn, db: Session = Depe
     return settings
 
 
-@router.post('/automation/run', response_model=AutomationRunResult, dependencies=[Depends(_require_access)])
-async def automation_run(payload: AutomationRunRequest, db: Session = Depends(get_db)):
-    run = await run_discovery_and_automation(db, query=payload.query, limit=payload.limit, kind='manual')
+@router.post('/automation/run', response_model=AutomationRunResult)
+async def automation_run(
+    payload: AutomationRunRequest,
+    scheduled: bool = Depends(_require_run_access),
+    db: Session = Depends(get_db),
+):
+    kind = 'scheduled' if scheduled else 'manual'
+    run = await run_discovery_and_automation(db, query=payload.query, limit=payload.limit, kind=kind)
     return {'run': run, 'status': build_status(db)}
 
 

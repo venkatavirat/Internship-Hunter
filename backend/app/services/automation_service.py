@@ -22,10 +22,7 @@ def job_dedupe_key(source: str, title: str, company: str, url: str) -> str:
 
 
 def _safe_json(data: object) -> str:
-    try:
-        return json.dumps(data, ensure_ascii=False)
-    except Exception:
-        return "{}"
+    return json.dumps(data, ensure_ascii=False, default=str)
 
 
 def get_or_create_settings(db: Session) -> AutomationSettings:
@@ -78,6 +75,16 @@ class RunStats:
     failed: int = 0
 
 
+def _run_gate(settings: AutomationSettings, kind: str) -> tuple[str, str] | None:
+    if settings.emergency_stop:
+        return "stopped", "Emergency stop is enabled."
+    if settings.paused:
+        return "skipped", "Automation is paused."
+    if kind == "scheduled" and not settings.enabled:
+        return "skipped", "Automation is disabled; scheduled discovery was not run."
+    return None
+
+
 async def run_discovery_and_automation(db: Session, *, query: str, limit: int, kind: str = "manual") -> AutomationRun:
     settings = get_or_create_settings(db)
     profile = get_or_create_profile(db)
@@ -88,14 +95,14 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
     stats = RunStats()
 
     try:
-        if settings.emergency_stop:
-            run.status = "stopped"
-            run.message = "Emergency stop is enabled."
+        gate = _run_gate(settings, kind)
+        if gate:
+            run.status, run.message = gate
             run.finished_at = utcnow()
             db.add(run)
             db.commit()
             db.refresh(run)
-            log_event(db, run_id=run.id, level="warning", event="stopped", message=run.message)
+            log_event(db, run_id=run.id, level="warning", event=run.status, message=run.message)
             return run
 
         results, warnings = await search_jobs_detailed(query, limit=limit)
@@ -103,7 +110,13 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
         for warning in warnings:
             log_event(db, run_id=run.id, level="warning", event="source_warning", message=warning)
 
+        interrupted: tuple[str, str] | None = None
         for job in results:
+            db.refresh(settings)
+            interrupted = _run_gate(settings, kind)
+            if interrupted:
+                break
+
             dedupe = job_dedupe_key(job.source, job.title, job.company, job.url)
             existing = db.query(JobListing).filter(JobListing.dedupe_key == dedupe).first()
             if existing:
@@ -181,6 +194,11 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
                     log_event(db, run_id=run.id, level="warning", event="ai_eval_failed", message=f"AI evaluation failed: {type(exc).__name__}", job_key=listing.dedupe_key)
                     continue
 
+            db.refresh(settings)
+            interrupted = _run_gate(settings, kind)
+            if interrupted:
+                break
+
             # Queue eligible listings when automation is enabled.
             if settings.enabled and not settings.paused and listing.status == "eligible":
                 # daily limit based on applications created as applied/submitted today
@@ -211,18 +229,19 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
                     db.commit()
                     log_event(db, run_id=run.id, level="info", event="queued", message="Application queued for review/submission workflow.", job_key=listing.dedupe_key)
 
-        run.status = "completed"
+        run.status = interrupted[0] if interrupted else "completed"
         run.discovered = stats.discovered
         run.evaluated = stats.evaluated
         run.queued = stats.queued
         run.submitted = stats.submitted
         run.failed = stats.failed
-        run.message = "Discovery/evaluation run completed."
+        run.message = interrupted[1] if interrupted else "Discovery/evaluation run completed."
         run.finished_at = utcnow()
         db.add(run)
         db.commit()
         db.refresh(run)
-        log_event(db, run_id=run.id, level="info", event="completed", message=run.message)
+        level = "warning" if interrupted else "info"
+        log_event(db, run_id=run.id, level=level, event=run.status, message=run.message)
         return run
     except Exception as exc:
         run.status = "failed"

@@ -32,8 +32,15 @@ def require_app_auth(
         )
 
 
-def auth_or_automation_secret(x_automation_secret: str | None, credentials: HTTPBasicCredentials | None) -> None:
+def auth_or_automation_secret(x_automation_secret: str | None, credentials: HTTPBasicCredentials | None) -> bool:
     settings = get_settings()
-    if settings.automation_secret and x_automation_secret and hmac.compare_digest(x_automation_secret, settings.automation_secret):
-        return
+    automation_secret = getattr(settings, "automation_secret", "")
+    if automation_secret and x_automation_secret and hmac.compare_digest(x_automation_secret, automation_secret):
+        return True
+    if automation_secret and not (settings.app_access_user and settings.app_access_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+        )
     require_app_auth(credentials)
+    return False

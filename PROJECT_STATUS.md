@@ -6,8 +6,9 @@
 - **Feature 2 — Job discovery and management:** locally verified. Prior local E2E evidence covers mocked sources; live upstream availability and live PostgreSQL migration are not verified here.
 - **Feature 3 — AI job matching and scoring:** complete and accepted; commit `557bedff8725d2cc8d78252492ea4738fb56a127` is confirmed on `origin/main`.
 - **Feature 4 — Application tracking:** complete and accepted; detail/status/notes edits, duplicate-URL protection, persistence, timestamps, and match-score synchronization passed local tests.
+- **Feature 5 — Automation & scheduling:** complete and accepted based on local backend and mocked-browser verification. The hosted GitHub Actions schedule has not been run.
 
-Features 1–3 are not all accepted: Feature 1's documented acceptance gaps remain. No unsupported acceptance claim is made.
+Feature 1 remains not accepted because its documented gaps remain. The statuses for Features 2–5 above reflect only their recorded verification evidence.
 
 ## Feature 3 review and verification
 
@@ -53,6 +54,21 @@ Verification:
 
 No separate PRD specifying status history or follow-up fields was found; they were not invented. Feature 4 is **COMPLETE / ACCEPTED**.
 
-## Feature 5 roadmap status
+## Feature 5 — Automation & scheduling (accepted locally)
 
-Available repository documents define the first four acceptance milestones but do not define Feature 5 requirements. `PROJECT.md` lists Profile and Automation as existing product areas but does not assign a next numbered feature or new scope; no relevant GitHub issue or pull request was found. Feature 5 implementation has not started, to avoid inventing or overlapping requirements. A roadmap/PRD specification is needed.
+Implemented the user-provided Feature 5 requirements from `ANTIGRAVITY_HANDOVER.md`, Section H. The referenced handover file is not present in the repository; the supplied requirements defined the scope.
+
+- Scheduled `/automation/run` calls require the scheduler secret when configured and are classified as scheduled only when that secret is valid. Dashboard controls remain behind application authentication.
+- The scheduled workflow requires `APP_URL` and `AUTOMATION_SECRET`, validates run status and `submitted == 0`, and reports unsuccessful responses as workflow failures.
+- Emergency stop blocks work. Paused and disabled scheduled runs skip discovery; settings are checked again during processing.
+- The service discovers and evaluates jobs and queues eligible listings for human review only. It never submits an application. Provider routing remains under the existing strict ₹0 policy.
+- Dashboard settings and run results synchronize in the UI, including distinct skipped/stopped/error messages.
+
+Verification:
+
+- Backend `python -m pytest -q`: **54 passed**.
+- Frontend `npm run -s lint`: **passed**; `npm run -s build`: **passed**.
+- Playwright `npm run -s test:e2e -- --reporter=line`: **5 passed** using mocked API responses. Coverage includes automation settings, manual run, review queue, pause/resume, emergency stop, and browser regressions for Features 1–4.
+- Workflow YAML parsed locally; scheduled and manual-dispatch triggers were present.
+
+Limitations: no GitHub Actions hosted run was verified, and repository secrets or a production `APP_URL` were not inspected. Live providers, production behavior, and live database migration remain unverified. No real application was submitted and no paid API path was added.

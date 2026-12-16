@@ -53,6 +53,20 @@ const defaultAutomationSettings = {
   mode: 'manual_review_only',
 }
 
+function automationSettingsToForm(settings = {}) {
+  return {
+    enabled: Boolean(settings.enabled),
+    paused: Boolean(settings.paused),
+    emergency_stop: Boolean(settings.emergency_stop),
+    daily_limit: settings.daily_limit ?? defaultAutomationSettings.daily_limit,
+    min_match_score: settings.min_match_score ?? defaultAutomationSettings.min_match_score,
+    allowed_locations: settings.allowed_locations || '',
+    allowed_roles: settings.allowed_roles || '',
+    excluded_companies: settings.excluded_companies || '',
+    mode: settings.mode || defaultAutomationSettings.mode,
+  }
+}
+
 export function useDashboardState(setTab) {
   const [health, setHealth] = useState(null)
   const [healthError, setHealthError] = useState('')
@@ -163,19 +177,7 @@ export function useDashboardState(setTab) {
       const data = await api.automationStatus()
       if (epoch !== authEpochRef.current) return false
       setAutomation(data)
-      if (data?.settings) {
-        setAutomationSettings({
-          enabled: !!data.settings.enabled,
-          paused: !!data.settings.paused,
-          emergency_stop: !!data.settings.emergency_stop,
-          daily_limit: data.settings.daily_limit ?? 5,
-          min_match_score: data.settings.min_match_score ?? 70,
-          allowed_locations: data.settings.allowed_locations || '',
-          allowed_roles: data.settings.allowed_roles || '',
-          excluded_companies: data.settings.excluded_companies || '',
-          mode: data.settings.mode || 'manual_review_only',
-        })
-      }
+      if (data?.settings) setAutomationSettings(automationSettingsToForm(data.settings))
       return true
     } catch (error) {
       handleApiError(error, setAutomationErr, epoch)
@@ -755,6 +757,7 @@ export function useDashboardState(setTab) {
     try {
       const saved = await api.updateAutomationSettings(automationSettings)
       setAutomation((prev) => ({ ...(prev || {}), settings: saved }))
+      setAutomationSettings(automationSettingsToForm(saved))
       setAutomationMsg('Automation settings saved.')
       await loadAutomation()
     } catch (error) {
@@ -771,7 +774,14 @@ export function useDashboardState(setTab) {
     try {
       const result = await api.runAutomation({ query, limit: 10 })
       setAutomation(result.status)
-      setAutomationMsg(`Run completed: discovered ${result.run.discovered}, evaluated ${result.run.evaluated}, queued ${result.run.queued}.`)
+      if (result.status?.settings) setAutomationSettings(automationSettingsToForm(result.status.settings))
+      if (result.run.status === 'failed' || result.run.status === 'stopped') {
+        setAutomationErr(result.run.message || `Automation run ${result.run.status}.`)
+      } else if (result.run.status === 'skipped') {
+        setAutomationMsg(result.run.message || 'Automation run was skipped.')
+      } else {
+        setAutomationMsg(`Run completed: discovered ${result.run.discovered}, evaluated ${result.run.evaluated}, queued ${result.run.queued}, failed ${result.run.failed}.`)
+      }
       await loadApps({ silent: true })
     } catch (error) {
       handleApiError(error, setAutomationErr)
@@ -782,17 +792,17 @@ export function useDashboardState(setTab) {
 
   async function onPauseAutomation() {
     setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
-    try { const s = await api.pauseAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationMsg('Automation paused.'); }
+    try { const s = await api.pauseAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationSettings((p)=>({...p, ...automationSettingsToForm(s)})); setAutomationMsg('Automation paused.'); }
     catch (e) { handleApiError(e, setAutomationErr) } finally { setAutomationSaving(false) }
   }
   async function onResumeAutomation() {
     setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
-    try { const s = await api.resumeAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationMsg('Automation resumed.'); }
+    try { const s = await api.resumeAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationSettings((p)=>({...p, ...automationSettingsToForm(s)})); setAutomationMsg('Automation resumed.'); }
     catch (e) { handleApiError(e, setAutomationErr) } finally { setAutomationSaving(false) }
   }
   async function onStopAutomation() {
     setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
-    try { const s = await api.stopAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationMsg('Emergency stop activated.'); }
+    try { const s = await api.stopAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationSettings((p)=>({...p, ...automationSettingsToForm(s)})); setAutomationMsg('Emergency stop activated.'); }
     catch (e) { handleApiError(e, setAutomationErr) } finally { setAutomationSaving(false) }
   }
 

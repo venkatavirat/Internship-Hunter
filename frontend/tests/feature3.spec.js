@@ -103,7 +103,31 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
   const seenSearches = []
   const batchCalls = []
   let failApplicationsList = false
+  let automationSettings = {
+    enabled: false,
+    paused: false,
+    emergency_stop: false,
+    daily_limit: 5,
+    min_match_score: 70,
+    allowed_locations: '',
+    allowed_roles: '',
+    excluded_companies: '',
+    mode: 'manual_review_only',
+  }
+  let automationLastRun = null
+  let automationRunCount = 0
   let nextMatchGate = null
+
+  function automationStatus() {
+    return {
+      settings: { ...automationSettings },
+      last_run: automationLastRun,
+      counts: { saved: 0, queued: 0, manual_review: automationLastRun?.queued || 0, applied: 0, failed: 0 },
+      queue_size: automationLastRun?.queued || 0,
+      recent_logs: [],
+      worker_note: 'Automation only queues jobs for human review and never submits applications.',
+    }
+  }
 
   function persistMatchScore(result) {
     const matchedJob = jobs.find((item) => item.db_id === result.job_id)
@@ -155,7 +179,44 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
       applications = applications.map((app) => app.id === id ? { ...app, ...body } : app)
       response = applications.find((app) => app.id === id) || {}
     } else if (path === '/automation/status' && method === 'GET') {
-      response = { settings: { enabled: false, paused: false, emergency_stop: false, daily_limit: 5, min_match_score: 70, mode: 'manual_review_only' }, recent_logs: [], counts: {} }
+      response = automationStatus()
+    } else if (path === '/automation/settings' && method === 'PUT') {
+      automationSettings = { ...automationSettings, ...body }
+      response = { ...automationSettings, id: 1 }
+    } else if (path === '/automation/run' && method === 'POST') {
+      automationRunCount += 1
+      const status = automationSettings.emergency_stop
+        ? 'stopped'
+        : automationSettings.paused
+          ? 'skipped'
+          : 'completed'
+      const queued = status === 'completed' && automationSettings.enabled ? 1 : 0
+      automationLastRun = {
+        id: automationRunCount,
+        kind: 'manual',
+        status,
+        discovered: status === 'completed' ? 1 : 0,
+        evaluated: status === 'completed' ? 1 : 0,
+        queued,
+        submitted: 0,
+        failed: 0,
+        message: status === 'stopped'
+          ? 'Emergency stop is enabled.'
+          : status === 'skipped'
+            ? 'Automation is paused.'
+            : 'Discovery/evaluation run completed.',
+        created_at: new Date().toISOString(),
+      }
+      response = { run: automationLastRun, status: automationStatus() }
+    } else if (path === '/automation/pause' && method === 'POST') {
+      automationSettings = { ...automationSettings, paused: true }
+      response = { ...automationSettings, id: 1 }
+    } else if (path === '/automation/resume' && method === 'POST') {
+      automationSettings = { ...automationSettings, paused: false, emergency_stop: false }
+      response = { ...automationSettings, id: 1 }
+    } else if (path === '/automation/stop' && method === 'POST') {
+      automationSettings = { ...automationSettings, enabled: false, paused: true, emergency_stop: true }
+      response = { ...automationSettings, id: 1 }
     } else if (path === '/ai/status' && method === 'GET') {
       response = { primary_provider: 'none', fallback_provider: 'none', usage: { day: 'test' }, providers: {}, routes: {}, free_models: {}, paid_usage_ceiling_inr: 0, notes: 'No provider configured.' }
     } else if (path === '/saved-searches' && method === 'GET') {
@@ -241,6 +302,8 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
     get revision() { return revision },
     set revision(value) { revision = value },
     get applications() { return applications },
+    get automationSettings() { return automationSettings },
+    get automationLastRun() { return automationLastRun },
     set failApplicationsList(value) { failApplicationsList = value },
     get savedSearches() { return savedSearches },
     delayNextMatch() {
@@ -413,6 +476,45 @@ test('Feature 4 tracker empty and error states, job details, duplicate save and 
   await expect(page.getByLabel('Status for Backend Engineering Intern')).toHaveValue('interview')
   await expect(page.getByLabel('Notes for Backend Engineering Intern')).toHaveValue('Interview scheduled')
   await expect(page.getByText('65', { exact: true })).toBeVisible()
+})
+
+test('Feature 5 Automation settings, human-review queue, pause/resume and emergency stop', async ({ page }) => {
+  const mocks = await installApiMocks(page)
+  await page.goto('/app')
+  await page.getByRole('button', { name: 'Automation', exact: true }).click()
+  await expect(page.getByText(/never submits applications/i)).toBeVisible()
+  await expect(page.getByText('No runs yet.')).toBeVisible()
+
+  await page.getByLabel('Daily limit').fill('3')
+  await page.getByLabel('Min match score').fill('75')
+  await page.getByLabel('Allowed locations (comma-separated)').fill('Remote, Bengaluru')
+  await page.getByLabel('Allowed roles (comma-separated)').fill('intern, backend')
+  await page.getByLabel('Excluded companies (comma-separated)').fill('Unsafe Co')
+  await page.getByLabel('Mode').selectOption('manual_review_only')
+  await page.getByLabel('Automation enabled').check()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Automation settings saved.')).toBeVisible()
+  expect(mocks.automationSettings.enabled).toBe(true)
+  expect(mocks.automationSettings.daily_limit).toBe(3)
+  expect(mocks.automationSettings.min_match_score).toBe(75)
+
+  await page.getByRole('button', { name: 'Run discovery/evaluation' }).click()
+  await expect(page.getByText('Run completed: discovered 1, evaluated 1, queued 1, failed 0.')).toBeVisible()
+  await expect(page.getByText(/#1 completed/)).toBeVisible()
+  expect(mocks.automationLastRun.queued).toBe(1)
+  expect(mocks.automationLastRun.submitted).toBe(0)
+
+  await page.getByRole('button', { name: 'Pause' }).click()
+  expect(mocks.automationSettings.paused).toBe(true)
+  await page.getByRole('button', { name: 'Run discovery/evaluation' }).click()
+  await expect(page.getByText('Automation is paused.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Resume', exact: true }).click()
+  expect(mocks.automationSettings.paused).toBe(false)
+  await page.getByRole('button', { name: 'Emergency stop' }).click()
+  expect(mocks.automationSettings.emergency_stop).toBe(true)
+  await page.getByRole('button', { name: 'Run discovery/evaluation' }).click()
+  await expect(page.getByText('Emergency stop is enabled.', { exact: true })).toBeVisible()
+  expect(mocks.automationLastRun.submitted).toBe(0)
 })
 
 test('Feature 3 incomplete profile and deterministic fallback when AI is unavailable', async ({ page }) => {

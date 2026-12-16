@@ -732,6 +732,11 @@ def test_automation_status_and_settings():
     body = response.json()
     assert 'settings' in body
     assert 'counts' in body
+    assert {
+        'enabled', 'paused', 'emergency_stop', 'daily_limit', 'min_match_score',
+        'allowed_locations', 'allowed_roles', 'excluded_companies', 'mode',
+    }.issubset(body['settings'])
+    assert 'human' in body['worker_note'].lower()
 
     payload = body['settings']
     payload['enabled'] = True
@@ -744,6 +749,7 @@ def test_automation_status_and_settings():
     assert saved['enabled'] is True
     assert saved['daily_limit'] == 3
     assert saved['min_match_score'] == 55
+    assert saved['mode'] == 'manual_review_only'
 
 
 def test_automation_run_queues_manual_review(monkeypatch):
@@ -792,9 +798,125 @@ def test_automation_run_queues_manual_review(monkeypatch):
     body = response.json()
     assert body['run']['status'] == 'completed'
     assert body['run']['discovered'] == 1
+    assert body['run']['submitted'] == 0
+    assert body['run']['queued'] == 1
 
     apps = client.get('/api/applications').json()
-    assert any(a['url'] == 'https://example.com/job1' for a in apps)
+    queued = next(a for a in apps if a['url'] == 'https://example.com/job1')
+    assert queued['status'] in {'queued', 'manual_review'}
+    assert queued['notes'].startswith('Queued by automation.')
+
+
+def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_settings(monkeypatch):
+    settings = SimpleNamespace(
+        automation_secret='test-scheduler-secret',
+        app_access_user='dashboard-user',
+        app_access_password='test-dashboard-password',
+    )
+    monkeypatch.setattr('app.auth.get_settings', lambda: settings)
+    dashboard_token = base64.b64encode(b'dashboard-user:test-dashboard-password').decode()
+    dashboard_headers = {'Authorization': f'Basic {dashboard_token}'}
+    scheduler_headers = {'X-Automation-Secret': settings.automation_secret}
+    payload = {
+        'enabled': True,
+        'paused': False,
+        'emergency_stop': False,
+        'daily_limit': 5,
+        'min_match_score': 0,
+        'allowed_locations': '',
+        'allowed_roles': '',
+        'excluded_companies': '',
+        'mode': 'manual_review_only',
+    }
+
+    assert client.get('/api/automation/status', headers=scheduler_headers).status_code == 401
+    assert client.post('/api/automation/run', json={'query': 'intern', 'limit': 1}).status_code == 401
+    assert client.post(
+        '/api/automation/run',
+        json={'query': 'intern', 'limit': 1},
+        headers={'X-Automation-Secret': 'wrong-secret'},
+    ).status_code == 401
+    assert client.put('/api/automation/settings', json=payload, headers=scheduler_headers).status_code == 401
+    assert client.put('/api/automation/settings', json=payload, headers=dashboard_headers).status_code == 200
+
+    searches = []
+
+    async def fake_search(query: str, limit: int):
+        searches.append((query, limit))
+        if query == 'manual backend':
+            return ([], [])
+        return ([
+            SimpleNamespace(
+                id='scheduled-job',
+                source='remotive',
+                title='Scheduled Backend Intern',
+                company='Safe Test Org',
+                location='Remote',
+                url='https://example.com/scheduled-feature5',
+                description='A backend internship using Python.',
+                tags=['Python'],
+                posted_at='',
+                job_type='internship',
+            )
+        ], [])
+
+    async def fake_analyze(**kwargs):
+        return SimpleNamespace(
+            suitability=SimpleNamespace(score=90, verdict='strong match', gaps=[]),
+            model_dump=lambda: {'suitability': {'score': 90}},
+        )
+
+    monkeypatch.setattr('app.services.automation_service.search_jobs_detailed', fake_search)
+    monkeypatch.setattr('app.services.automation_service.analyze_job', fake_analyze)
+
+    manual = client.post(
+        '/api/automation/run',
+        json={'query': 'manual backend', 'limit': 1},
+        headers=dashboard_headers,
+    )
+    assert manual.status_code == 200
+    assert manual.json()['run']['kind'] == 'manual'
+    assert searches == [('manual backend', 1)]
+
+    scheduled = client.post(
+        '/api/automation/run',
+        json={'query': 'backend intern', 'limit': 1},
+        headers=scheduler_headers,
+    )
+    assert scheduled.status_code == 200
+    run = scheduled.json()['run']
+    assert run['kind'] == 'scheduled'
+    assert run['status'] == 'completed'
+    assert run['queued'] == 1
+    assert run['submitted'] == 0
+    assert searches == [('manual backend', 1), ('backend intern', 1)]
+
+    assert client.put(
+        '/api/automation/settings',
+        json={**payload, 'enabled': False},
+        headers=dashboard_headers,
+    ).status_code == 200
+    disabled = client.post(
+        '/api/automation/run',
+        json={'query': 'backend intern', 'limit': 1},
+        headers=scheduler_headers,
+    ).json()['run']
+    assert disabled['kind'] == 'scheduled'
+    assert disabled['status'] == 'skipped'
+    assert searches == [('manual backend', 1), ('backend intern', 1)]
+
+    assert client.put(
+        '/api/automation/settings',
+        json={**payload, 'paused': True},
+        headers=dashboard_headers,
+    ).status_code == 200
+    paused = client.post(
+        '/api/automation/run',
+        json={'query': 'backend intern', 'limit': 1},
+        headers=scheduler_headers,
+    ).json()['run']
+    assert paused['status'] == 'skipped'
+    assert searches == [('manual backend', 1), ('backend intern', 1)]
 
 
 def test_profile_includes_extra_fields_and_persists():
