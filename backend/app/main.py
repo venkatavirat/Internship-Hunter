@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth import require_app_auth
 from .config import get_settings
 from .db import init_db
-from .routers import analyze, applications, automation, health, jobs, profile, resume
+from .routers import ai, analyze, applications, automation, health, jobs, profile, resume
 
 logging.basicConfig(level=logging.INFO)
 # httpx logs full request URLs at INFO; keep provider URLs/outbound traffic out of logs.
@@ -47,6 +47,7 @@ def create_app() -> FastAPI:
     protected = [Depends(require_app_auth)]
     # Health is public for uptime checks. All data/AI endpoints are protected when auth is configured.
     app.include_router(health.router, prefix="/api", tags=["health"])
+    app.include_router(ai.router, prefix="/api", tags=["ai"], dependencies=protected)
     app.include_router(profile.router, prefix="/api", tags=["profile"], dependencies=protected)
     app.include_router(jobs.router, prefix="/api", tags=["jobs"], dependencies=protected)
     app.include_router(analyze.router, prefix="/api", tags=["analyze"], dependencies=protected)

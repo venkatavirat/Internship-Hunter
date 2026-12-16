@@ -1,14 +1,34 @@
-﻿from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
+import io
+import json
+from difflib import SequenceMatcher
+
+from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
 from fastapi.responses import Response
 from fastapi.security import HTTPBasicCredentials
 from sqlalchemy.orm import Session
 
 from ..auth import auth_or_automation_secret, security
 from ..db import get_db
-from ..models.schemas import ResumeAssistRequest, ResumeAssistResponse
+from ..models.db_models import Profile, ProfileExtra, ResumeVersion
+from ..models.schemas import (
+    ResumeAssistRequest,
+    ResumeAssistResponse,
+    ResumeCompareResponse,
+    ResumeExtractResponse,
+    ResumeStructured,
+    ResumeVersionCreate,
+    ResumeVersionOut,
+)
 from ..services.ai_service import AIServiceError
+from ..services.docx_service import build_resume_docx
 from ..services.pdf_service import build_resume_pdf
-from ..services.resume_service import assist_resume, extract_text_from_pdf
+from ..services.resume_service import (
+    assist_resume,
+    compare_resume_texts,
+    extract_structured_profile,
+    extract_text_from_docx,
+    extract_text_from_pdf,
+)
 from ..services.automation_service import get_or_create_profile
 
 router = APIRouter()
@@ -21,6 +41,45 @@ def _require_access(
     auth_or_automation_secret(x_automation_secret, credentials)
 
 
+def _get_or_create_extra(db: Session, profile_id: int) -> ProfileExtra:
+    extra = db.query(ProfileExtra).filter(ProfileExtra.profile_id == profile_id).order_by(ProfileExtra.id.asc()).first()
+    if not extra:
+        extra = ProfileExtra(profile_id=profile_id)
+        db.add(extra)
+        db.commit()
+        db.refresh(extra)
+    return extra
+
+
+def _version_to_out(v: ResumeVersion) -> ResumeVersionOut:
+    try:
+        structured = json.loads(v.structured_json or "{}")
+        if not isinstance(structured, dict):
+            structured = {}
+    except Exception:
+        structured = {}
+    try:
+        bullets = json.loads(v.suggested_bullets_json or "[]")
+        if not isinstance(bullets, list):
+            bullets = []
+    except Exception:
+        bullets = []
+    return ResumeVersionOut(
+        id=v.id,
+        profile_id=v.profile_id,
+        kind=v.kind,
+        label=v.label,
+        source_filename=v.source_filename,
+        target_role=v.target_role,
+        job_description=v.job_description,
+        resume_text=v.resume_text,
+        structured=structured,
+        tailored_summary=v.tailored_summary or "",
+        suggested_bullets=[str(b) for b in bullets if str(b).strip()],
+        created_at=v.created_at,
+    )
+
+
 @router.post("/resume/assist", response_model=ResumeAssistResponse)
 async def resume_assist(payload: ResumeAssistRequest) -> ResumeAssistResponse:
     try:
@@ -29,8 +88,8 @@ async def resume_assist(payload: ResumeAssistRequest) -> ResumeAssistResponse:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
 
-@router.post("/resume/extract")
-async def resume_extract(file: UploadFile = File(...)) -> dict:
+@router.post("/resume/extract", response_model=ResumeExtractResponse)
+async def resume_extract(file: UploadFile = File(...)) -> ResumeExtractResponse:
     filename = (file.filename or "").lower()
     data = await file.read()
     if not data:
@@ -43,18 +102,101 @@ async def resume_extract(file: UploadFile = File(...)) -> dict:
             text = extract_text_from_pdf(data)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not parse PDF: {type(e).__name__}") from e
+    elif filename.endswith(".docx") or (file.content_type in {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/octet-stream",
+    } and filename.endswith(".docx")):
+        try:
+            text = extract_text_from_docx(data)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Could not parse DOCX: {type(e).__name__}") from e
     elif filename.endswith(".txt") or (file.content_type or "").startswith("text/"):
         try:
             text = data.decode("utf-8", errors="ignore")
         except Exception:
             text = data.decode("latin-1", errors="ignore")
     else:
-        raise HTTPException(status_code=400, detail="Unsupported file type. Upload a PDF or TXT file.")
+        raise HTTPException(status_code=400, detail="Unsupported file type. Upload a PDF, DOCX, or TXT file.")
 
     text = text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="No text could be extracted from the file")
-    return {"filename": file.filename, "characters": len(text), "text": text[:20000]}
+    structured = extract_structured_profile(text)
+    return ResumeExtractResponse(filename=file.filename or "resume", characters=len(text), text=text[:20000], structured=structured)
+
+
+@router.post("/resume/versions", response_model=ResumeVersionOut)
+def create_resume_version(payload: ResumeVersionCreate, db: Session = Depends(get_db)) -> ResumeVersionOut:
+    profile = get_or_create_profile(db)
+    structured = payload.structured or {}
+    v = ResumeVersion(
+        profile_id=profile.id,
+        kind=(payload.kind or "uploaded")[:50],
+        label=(payload.label or payload.kind or "Resume version")[:300],
+        source_filename=(payload.source_filename or "")[:300],
+        target_role=(payload.target_role or "")[:200],
+        job_description=payload.job_description or "",
+        resume_text=payload.resume_text or "",
+        structured_json=json.dumps(structured, ensure_ascii=False),
+        tailored_summary=payload.tailored_summary or "",
+        suggested_bullets_json=json.dumps(payload.suggested_bullets or [], ensure_ascii=False),
+    )
+    db.add(v)
+    db.commit()
+    db.refresh(v)
+    return _version_to_out(v)
+
+
+@router.get("/resume/versions", response_model=list[ResumeVersionOut])
+def list_resume_versions(db: Session = Depends(get_db)) -> list[ResumeVersionOut]:
+    profile = get_or_create_profile(db)
+    rows = db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).order_by(ResumeVersion.id.desc()).limit(50).all()
+    return [_version_to_out(v) for v in rows]
+
+
+@router.get("/resume/versions/compare", response_model=ResumeCompareResponse)
+def compare_resume_versions(left_id: int, right_id: int, db: Session = Depends(get_db)) -> ResumeCompareResponse:
+    profile = get_or_create_profile(db)
+    left = db.query(ResumeVersion).filter(ResumeVersion.id == left_id, ResumeVersion.profile_id == profile.id).first()
+    right = db.query(ResumeVersion).filter(ResumeVersion.id == right_id, ResumeVersion.profile_id == profile.id).first()
+    if not left or not right:
+        raise HTTPException(status_code=404, detail="Resume version not found")
+    text_diff = compare_resume_texts(left.resume_text, right.resume_text)
+    try:
+        left_b = [str(x) for x in json.loads(left.suggested_bullets_json or "[]")]
+    except Exception:
+        left_b = []
+    try:
+        right_b = [str(x) for x in json.loads(right.suggested_bullets_json or "[]")]
+    except Exception:
+        right_b = []
+    left_set, right_set = set(left_b), set(right_b)
+    return ResumeCompareResponse(
+        left_id=left.id,
+        right_id=right.id,
+        left_label=left.label or f"Version {left.id}",
+        right_label=right.label or f"Version {right.id}",
+        summary_changed=(left.tailored_summary or "").strip() != (right.tailored_summary or "").strip(),
+        added_bullets=[b for b in right_b if b not in left_set][:40],
+        removed_bullets=[b for b in left_b if b not in right_set][:40],
+        added_lines=text_diff["added_lines"],
+        removed_lines=text_diff["removed_lines"],
+    )
+
+
+@router.get("/resume/versions/{version_id}", response_model=ResumeVersionOut)
+def get_resume_version(version_id: int, db: Session = Depends(get_db)) -> ResumeVersionOut:
+    profile = get_or_create_profile(db)
+    v = db.query(ResumeVersion).filter(ResumeVersion.id == version_id, ResumeVersion.profile_id == profile.id).first()
+    if not v:
+        raise HTTPException(status_code=404, detail="Resume version not found")
+    return _version_to_out(v)
+
+
+def _profile_for_download(db: Session) -> tuple[Profile, ProfileExtra]:
+    profile = get_or_create_profile(db)
+    extra = _get_or_create_extra(db, profile.id)
+    return profile, extra
 
 
 @router.post('/resume/tailored-pdf', dependencies=[Depends(_require_access)])
@@ -63,7 +205,7 @@ async def resume_tailored_pdf(payload: ResumeAssistRequest, db: Session = Depend
         result = await assist_resume(payload)
     except AIServiceError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
-    profile = get_or_create_profile(db)
+    profile, _extra = _profile_for_download(db)
     pdf = build_resume_pdf(
         name=profile.name or 'Candidate',
         email=profile.email,
@@ -75,3 +217,23 @@ async def resume_tailored_pdf(payload: ResumeAssistRequest, db: Session = Depend
         target_role=payload.target_role,
     )
     return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': 'attachment; filename="tailored_resume.pdf"'})
+
+
+@router.post('/resume/tailored-docx', dependencies=[Depends(_require_access)])
+async def resume_tailored_docx(payload: ResumeAssistRequest, db: Session = Depends(get_db)):
+    try:
+        result = await assist_resume(payload)
+    except AIServiceError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    profile, _extra = _profile_for_download(db)
+    docx = build_resume_docx(
+        name=profile.name or 'Candidate',
+        email=profile.email,
+        location=profile.location,
+        education=profile.education,
+        skills=profile.skills,
+        summary=result.tailored_summary,
+        bullets=result.suggested_bullets,
+        target_role=payload.target_role,
+    )
+    return Response(content=docx, media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document', headers={'Content-Disposition': 'attachment; filename="tailored_resume.docx"'})

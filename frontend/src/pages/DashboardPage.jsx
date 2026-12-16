@@ -11,6 +11,7 @@ import ProfilePanel from './dashboard/ProfilePanel.jsx'
 import ResumePanel from './dashboard/ResumePanel.jsx'
 import TrackerPanel from './dashboard/TrackerPanel.jsx'
 import AutomationPanel from './dashboard/AutomationPanel.jsx'
+import AIStatusPanel from './dashboard/AIStatusPanel.jsx'
 
 const TABS = [
   { id: 'discover', label: 'Discover', icon: MagnifyingGlass },
@@ -18,6 +19,7 @@ const TABS = [
   { id: 'resume', label: 'Resume Assist', icon: FileText },
   { id: 'tracker', label: 'Tracker', icon: ListChecks },
   { id: 'automation', label: 'Automation', icon: Robot },
+  { id: 'ai', label: 'AI Status', icon: ShieldCheck },
   { id: 'profile', label: 'Profile', icon: UserCircle },
 ]
 
@@ -77,6 +79,7 @@ export default function DashboardPage() {
             {tab === 'resume' && <ResumePanel state={state} />}
             {tab === 'tracker' && <TrackerPanel state={state} />}
             {tab === 'automation' && <AutomationPanel state={state} />}
+            {tab === 'ai' && <AIStatusPanel state={state} />}
             {tab === 'profile' && <ProfilePanel state={state} />}
           </main>
         </div>

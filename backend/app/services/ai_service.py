@@ -1,360 +1,349 @@
+"""Task-aware multi-provider AI orchestration with hard free-only enforcement."""
+
+from __future__ import annotations
+
 import asyncio
+import hashlib
 import json
 import logging
-from functools import partial
-from pathlib import Path
-from typing import Any, Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
-import httpx
-from sqlalchemy.engine import make_url
-
-from ..config import Settings, get_settings
+from ..config import get_settings
+from . import ai_policy, ai_providers
+from .ai_errors import (
+    AIFreePolicyError,
+    AIServiceError,
+    AIQuotaExceeded,
+    AITransientError,
+)
+from .ai_usage import UsageManager, build_ai_status
+from .ai_utils import (
+    _budget_exhausted,
+    _extract_json,
+    _redact,
+    _safe_http_error,
+    _with_retries,
+)
 
 logger = logging.getLogger(__name__)
 
-RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504}
+usage_manager = UsageManager()
+_inflight_lock = asyncio.Lock()
+_inflight: dict[str, asyncio.Future["AIResult"]] = {}
 
 
-class AIServiceError(RuntimeError):
-    """Safe, user-facing AI error. Messages never contain secrets or raw provider bodies."""
+@dataclass
+class AIResult:
+    data: dict[str, Any]
+    model_used: str
+    provider: str = ""
+    task: str = ""
+    cached: bool = False
+    tokens: dict[str, int] = field(default_factory=dict)
 
 
-class AITransientError(AIServiceError):
-    """Internal marker for retryable provider failures."""
-
-
-def _redact(text: str, settings: Settings) -> str:
-    """Redact configured secrets from any text before it can be logged or returned."""
-    clean = str(text)
-    for secret in (settings.gemini_api_key, settings.litellm_master_key, settings.nvidia_api_key):
-        if secret:
-            clean = clean.replace(secret, "[REDACTED]")
-    # Remove anything that looks like a key from raw provider text.
-    import re
-
-    clean = re.sub(r"(AIza[0-9A-Za-z\-_]{10,})", "[REDACTED_KEY]", clean)
-    clean = re.sub(r"(nvapi-[0-9A-Za-z\-_]{10,})", "[REDACTED_KEY]", clean)
-    clean = re.sub(r"(sk-[0-9A-Za-z\-_]{10,})", "[REDACTED_KEY]", clean)
-    clean = " ".join(clean.split())
-    return clean[:240]
-
-
-def _safe_http_error(status: int, response: httpx.Response, settings: Settings, provider: str) -> AIServiceError:
-    """Build a sanitized error from an HTTP response without echoing raw bodies."""
-    detail = ""
-    try:
-        payload = response.json()
-        if isinstance(payload, dict):
-            err = payload.get("error")
-            if isinstance(err, dict):
-                detail = str(err.get("message") or "")
-            elif isinstance(err, str):
-                detail = err
-            detail = detail or str(payload.get("message") or "")
-    except Exception:
-        detail = ""
-    msg = _redact(detail or f"HTTP {status}", settings)
-    err_cls = AITransientError if status in RETRYABLE_STATUS else AIServiceError
-    return err_cls(f"{provider} error ({status}): {msg}")
-
-
-def _extract_json(text: str) -> dict[str, Any]:
-    """Best-effort extraction of a JSON object from model output."""
-    text = text.strip()
-    if not text:
-        raise AITransientError("Empty AI response")
-    try:
-        obj = json.loads(text)
-        if isinstance(obj, dict):
-            return obj
-    except Exception:
-        pass
-    if "```" in text:
-        for part in text.split("```"):
-            part = part.strip()
-            if part.startswith("json"):
-                part = part[4:].strip()
-            try:
-                obj = json.loads(part)
-                if isinstance(obj, dict):
-                    return obj
-            except Exception:
-                continue
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        try:
-            obj = json.loads(text[start : end + 1])
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            pass
-    raise AITransientError("AI response was not valid JSON")
-
-
-def _budget_exhausted(deadline: float | None) -> bool:
-    return deadline is not None and asyncio.get_running_loop().time() >= deadline
-
-
-async def _with_retries(
-    operation: Callable[[], Awaitable[tuple[str, str]]],
+def _cache_key(
     *,
-    attempts: int,
-    delay_seconds: float,
-    label: str,
-    deadline: float | None = None,
-) -> tuple[str, str]:
-    """Retry transient failures with backoff, bounded by the overall request budget."""
-    attempts = max(1, attempts)
-    last: Exception | None = None
-    for index in range(attempts):
-        if _budget_exhausted(deadline):
-            raise AIServiceError(f"{label} exceeded the request budget")
-        try:
-            return await operation()
-        except (AITransientError, httpx.TimeoutException, httpx.TransportError) as exc:
-            if isinstance(exc, AITransientError):
-                last = exc
-            elif isinstance(exc, httpx.TimeoutException):
-                last = AITransientError(f"timeout ({type(exc).__name__})")
-            else:
-                last = AITransientError(f"network error ({type(exc).__name__})")
-            if index + 1 >= attempts:
-                raise AIServiceError(f"{label} failed after {attempts} attempt(s): {last}") from exc
-            wait = delay_seconds * (2**index)
-            if deadline is not None and asyncio.get_running_loop().time() + wait >= deadline:
-                raise AIServiceError(f"{label} request budget reached before retry") from exc
-            logger.warning("%s transient failure (%s), retrying in %.1fs", label, type(exc).__name__, wait)
-            await asyncio.sleep(wait)
-    # Defensive fallback; loop always returns or raises.
-    raise AIServiceError(f"{label} failed: {type(last).__name__ if last else 'unknown error'}")
-
-
-async def _call_litellm_once(messages: list[dict[str, str]]) -> tuple[str, str]:
-    settings = get_settings()
-    url = settings.litellm_base_url.rstrip("/") + "/v1/chat/completions"
-    headers = {"Content-Type": "application/json"}
-    if settings.litellm_master_key:
-        headers["Authorization"] = f"Bearer {settings.litellm_master_key}"
-    payload: dict[str, Any] = {
-        "model": settings.litellm_model,
-        "messages": messages,
-        "temperature": 0.2,
-        "response_format": {"type": "json_object"},
-    }
-    async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise _safe_http_error(resp.status_code, resp, settings, "LiteLLM proxy")
-        try:
-            data = resp.json()
-        except Exception as exc:
-            raise AITransientError("LiteLLM proxy returned non-JSON response") from exc
-    try:
-        content = data["choices"][0]["message"]["content"] or ""
-    except Exception as exc:
-        raise AITransientError("LiteLLM proxy response missing message content") from exc
-    model_used = str(data.get("model") or settings.litellm_model)
-    return content, model_used
-
-
-async def _call_litellm_provider(
-    messages: list[dict[str, str]],
-    *,
-    deadline: float | None = None,
-) -> tuple[dict[str, Any], str]:
-    settings = get_settings()
-    content, model_used = await _with_retries(
-        partial(_call_litellm_once, messages),
-        attempts=settings.ai_max_retries,
-        delay_seconds=settings.ai_retry_delay_seconds,
-        label="LiteLLM proxy",
-        deadline=deadline,
-    )
-    return _extract_json(content), model_used
-
-
-async def _call_gemini_once(messages: list[dict[str, str]], model: str) -> tuple[str, str]:
-    settings = get_settings()
-    if not settings.gemini_api_key:
-        raise AIServiceError("GEMINI_API_KEY is not configured")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    # Use the header form so keys never appear in URLs, proxy logs, or access logs.
-    headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": settings.gemini_api_key,
-    }
-    prompt_parts = []
-    for message in messages:
-        role = message.get("role", "user")
-        prompt_parts.append(f"[{role}]\n{message.get('content', '')}")
-    payload = {
-        "contents": [{"parts": [{"text": "\n\n".join(prompt_parts)}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "responseMimeType": "application/json",
+    task: str,
+    system: str,
+    user: str,
+    settings: Any,
+    routes: dict[str, list[str]],
+) -> str:
+    fingerprint = json.dumps(
+        {
+            "task": task,
+            "system": system,
+            "user": user,
+            "routes": routes.get(task, []),
+            "prompt_version": getattr(settings, "ai_prompt_version", ""),
+            "free_models": ai_policy.free_model_snapshot(settings),
         },
-    }
-    async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise _safe_http_error(resp.status_code, resp, settings, f"Gemini ({model})")
-        try:
-            data = resp.json()
-        except Exception as exc:
-            raise AITransientError("Gemini returned non-JSON response") from exc
-    candidates = data.get("candidates") or []
-    if not candidates:
-        reason = data.get("promptFeedback") or {}
-        block = reason.get("blockReason") if isinstance(reason, dict) else None
-        if block:
-            raise AIServiceError(f"Gemini blocked the request ({_redact(str(block), settings)})")
-        raise AITransientError("Gemini returned no candidates")
-    parts = (candidates[0].get("content") or {}).get("parts") or []
-    text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
-    return text, f"gemini/{model}(direct)"
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()
 
 
-async def _call_gemini_provider(
-    messages: list[dict[str, str]],
+def _failures_message(settings: Any, failures: list[str]) -> str:
+    base = "No eligible free AI provider is available."
+    if failures:
+        base += " " + " | ".join(failures)
+    return _redact(base, settings)
+
+
+async def _execute(
     *,
-    deadline: float | None = None,
-) -> tuple[dict[str, Any], str]:
-    settings = get_settings()
-    models = [settings.gemini_model]
-    models.extend(m.strip() for m in settings.gemini_fallback_models.split(",") if m.strip())
-    # Deduplicate while preserving order.
-    models = list(dict.fromkeys(models))
-    last_error: AIServiceError | None = None
-    for model in models:
-        if _budget_exhausted(deadline):
-            raise AIServiceError("Gemini request budget exceeded")
-        try:
-            content, model_used = await _with_retries(
-                partial(_call_gemini_once, messages, model),
-                attempts=settings.ai_max_retries,
-                delay_seconds=settings.ai_retry_delay_seconds,
-                label=f"Gemini {model}",
-                deadline=deadline,
-            )
-            return _extract_json(content), model_used
-        except AIServiceError as exc:
-            last_error = exc
-            logger.warning("Gemini model %s unavailable (%s), trying next free model", model, type(exc).__name__)
-    raise last_error or AIServiceError("No Gemini models configured")
-
-
-async def _call_nvidia_once(messages: list[dict[str, str]], model: str) -> tuple[str, str]:
-    settings = get_settings()
-    if not settings.nvidia_api_key:
-        raise AIServiceError("NVIDIA_API_KEY is not configured")
-    url = settings.nvidia_base_url.rstrip("/") + "/chat/completions"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {settings.nvidia_api_key}",
-    }
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "temperature": 0.2,
-        "response_format": {"type": "json_object"},
-    }
-    async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise _safe_http_error(resp.status_code, resp, settings, f"NVIDIA ({model})")
-        try:
-            data = resp.json()
-        except Exception as exc:
-            raise AITransientError("NVIDIA returned non-JSON response") from exc
-    try:
-        content = data["choices"][0]["message"]["content"] or ""
-    except Exception as exc:
-        raise AITransientError("NVIDIA response missing message content") from exc
-    return content, f"nvidia/{model}(direct)"
-
-
-async def _call_nvidia_provider(
     messages: list[dict[str, str]],
-    *,
-    deadline: float | None = None,
-) -> tuple[dict[str, Any], str]:
-    settings = get_settings()
-    models = [settings.nvidia_model]
-    models.extend(m.strip() for m in settings.nvidia_fallback_models.split(",") if m.strip())
-    models = list(dict.fromkeys(models))
-    last_error: AIServiceError | None = None
-    for model in models:
-        if _budget_exhausted(deadline):
-            raise AIServiceError("NVIDIA request budget exceeded")
+    task: str,
+    settings: Any,
+    routes: dict[str, list[str]],
+    deadline: float,
+    validator: Callable[[dict[str, Any]], None] | None,
+) -> AIResult:
+    candidates = routes.get(task) or routes.get("job_description_analysis") or []
+    failures: list[str] = []
+    loop = asyncio.get_running_loop()
+
+    configured_candidates = 0
+    for candidate in candidates:
         try:
-            content, model_used = await _with_retries(
-                partial(_call_nvidia_once, messages, model),
-                attempts=settings.ai_max_retries,
-                delay_seconds=settings.ai_retry_delay_seconds,
-                label=f"NVIDIA {model}",
-                deadline=deadline,
-            )
-            return _extract_json(content), model_used
-        except AIServiceError as exc:
-            last_error = exc
-            logger.warning("NVIDIA model %s unavailable (%s), trying next model", model, type(exc).__name__)
-    raise last_error or AIServiceError("No NVIDIA models configured")
-
-
-async def chat_json(system: str, user: str) -> tuple[dict[str, Any], str]:
-    """Call configured AI providers and return a parsed JSON object plus model_used."""
-    settings = get_settings()
-    messages = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
-    budget_seconds = getattr(settings, "ai_total_budget_seconds", 50.0)
-    deadline = asyncio.get_running_loop().time() + budget_seconds
-    gemini = partial(_call_gemini_provider, deadline=deadline)
-    nvidia = partial(_call_nvidia_provider, deadline=deadline)
-    litellm = partial(_call_litellm_provider, deadline=deadline)
-
-    providers: list[tuple[str, Callable[[list[dict[str, str]]], Awaitable[tuple[dict[str, Any], str]]]]] = []
-    if settings.ai_provider_mode == "gemini":
-        if settings.gemini_api_key:
-            providers.append(("gemini", gemini))
-        if settings.nvidia_api_key:
-            providers.append(("nvidia", nvidia))
-        if settings.litellm_enabled:
-            providers.append(("litellm", litellm))
-    elif settings.ai_provider_mode == "nvidia":
-        if settings.nvidia_api_key:
-            providers.append(("nvidia", nvidia))
-        if settings.gemini_api_key:
-            providers.append(("gemini", gemini))
-        if settings.litellm_enabled:
-            providers.append(("litellm", litellm))
-    elif settings.ai_provider_mode == "litellm":
-        if settings.litellm_enabled:
-            providers.append(("litellm", litellm))
-        if settings.gemini_api_key:
-            providers.append(("gemini", gemini))
-        if settings.nvidia_api_key:
-            providers.append(("nvidia", nvidia))
-    else:  # auto
-        if settings.gemini_api_key:
-            providers.append(("gemini", gemini))
-        if settings.nvidia_api_key:
-            providers.append(("nvidia", nvidia))
-        if settings.litellm_enabled:
-            providers.append(("litellm", litellm))
-
-    if not providers:
+            provider, _ = ai_policy.parse_candidate(candidate)
+        except AIServiceError:
+            continue
+        if ai_policy.provider_configured(provider, settings):
+            configured_candidates += 1
+    if configured_candidates == 0:
         raise AIServiceError(
-            "AI is not configured. Set GEMINI_API_KEY or NVIDIA_API_KEY, or enable a LiteLLM proxy."
+            "AI is not configured. Set GEMINI_API_KEY, or configure an approved free provider."
         )
 
-    failures: list[str] = []
-    for name, provider in providers:
+    for index, candidate in enumerate(candidates):
+        if _budget_exhausted(deadline):
+            raise AIServiceError("AI request budget exceeded before a free provider responded")
         try:
-            return await provider(messages)
+            provider, model = ai_policy.parse_candidate(candidate)
+            ai_policy.validate_candidate(provider, model, settings)
         except AIServiceError as exc:
-            failures.append(f"{name}: {exc}")
-            logger.warning("AI provider %s failed (%s), trying next provider", name, type(exc).__name__)
-    raise AIServiceError("AI unavailable. " + " | ".join(failures))
+            failures.append(str(exc))
+            continue
+        if not ai_policy.provider_configured(provider, settings):
+            continue
+
+        has_fallback = any(
+            ai_policy.provider_configured(other, settings)
+            for other in [
+                ai_policy.parse_candidate(item)[0]
+                for item in candidates[index + 1 :]
+                if "/" in item
+            ]
+        )
+
+        if provider == "openrouter":
+            verified, reason = await ai_policy.verify_openrouter_model(model, settings)
+            if not verified:
+                safe_reason = _redact(reason, settings)
+                failures.append(f"openrouter: {safe_reason}")
+                usage_manager.record_failure(
+                    provider,
+                    model,
+                    task,
+                    detail=safe_reason,
+                    settings=settings,
+                    outcome="policy",
+                    fallback=has_fallback,
+                )
+                continue
+
+        reservation = usage_manager.reserve(provider, model, task, settings)
+        if not reservation.allowed:
+            failures.append(f"{provider}: {reservation.reason}")
+            usage_manager.record_failure(
+                provider,
+                model,
+                task,
+                detail=reservation.reason,
+                settings=settings,
+                outcome="quota_exceeded",
+                fallback=has_fallback,
+            )
+            continue
+
+        call = getattr(ai_providers, f"call_{provider}", None)
+        if call is None:
+            failures.append(f"{provider}: provider adapter unavailable")
+            continue
+        started = loop.time()
+        try:
+            response = await call(messages, model, settings, deadline)
+            data = _extract_json(response.text)
+            if validator is not None:
+                try:
+                    validator(data)
+                except AIServiceError as exc:
+                    raise AITransientError(f"schema validation failed: {exc}") from exc
+            latency_ms = int((loop.time() - started) * 1000)
+            usage_manager.record_success(
+                provider,
+                model,
+                task,
+                latency_ms=latency_ms,
+                tokens=response.tokens,
+                settings=settings,
+            )
+            return AIResult(
+                data=data,
+                model_used=response.model_used,
+                provider=provider,
+                task=task,
+                tokens=response.tokens,
+            )
+        except AIServiceError as exc:
+            status = getattr(exc, "status_code", None)
+            latency_ms = int((loop.time() - started) * 1000)
+            usage_manager.record_failure(
+                provider,
+                model,
+                task,
+                detail=str(exc),
+                settings=settings,
+                status_code=status,
+                fallback=has_fallback,
+                latency_ms=latency_ms,
+            )
+            failures.append(f"{provider}: {exc}")
+            logger.warning(
+                "AI provider %s model %s failed (%s); trying next free candidate",
+                provider,
+                model,
+                type(exc).__name__,
+            )
+        except Exception as exc:
+            # Unexpected adapter errors must never become fabricated output.
+            safe = _redact(f"{type(exc).__name__}: {exc}", settings)
+            usage_manager.record_failure(
+                provider,
+                model,
+                task,
+                detail=safe,
+                settings=settings,
+                fallback=has_fallback,
+            )
+            failures.append(f"{provider}: {safe}")
+            logger.warning("Unexpected AI adapter error from %s (%s)", provider, type(exc).__name__)
+
+    raise AIServiceError(_failures_message(settings, failures))
+
+
+async def chat_json_with_meta(
+    system: str,
+    user: str,
+    *,
+    task: str = "job_description_analysis",
+    validator: Callable[[dict[str, Any]], None] | None = None,
+) -> AIResult:
+    """Run one validated AI task and return normalized data plus provider metadata."""
+    settings = get_settings()
+    ai_policy.enforce_paid_ceiling(settings)
+    normalized_task = ai_policy.normalize_task(task)
+    routes = ai_policy.resolve_routes(settings)
+    if not routes.get(normalized_task):
+        raise AIServiceError(_failures_message(settings, []))
+
+    version = str(getattr(settings, "ai_prompt_version", "") or "")
+    versioned_system = f"{system}\n\nPrompt version: {version}" if version else system
+    messages = [
+        {"role": "system", "content": versioned_system},
+        {"role": "user", "content": user},
+    ]
+    key = _cache_key(
+        task=normalized_task,
+        system=versioned_system,
+        user=user,
+        settings=settings,
+        routes=routes,
+    )
+
+    async with _inflight_lock:
+        cached = usage_manager.get_cache(key, settings)
+        if cached:
+            payload = cached["payload"]
+            try:
+                if validator is not None:
+                    validator(payload)
+                usage_manager.record_success(
+                    str(cached.get("provider") or "unknown"),
+                    str(cached.get("model") or "unknown"),
+                    normalized_task,
+                    latency_ms=0,
+                    tokens={},
+                    settings=settings,
+                    outcome="cache_hit",
+                )
+                return AIResult(
+                    data=payload,
+                    model_used=f"{cached.get('model') or 'cached'} (cached)",
+                    provider=str(cached.get("provider") or ""),
+                    task=normalized_task,
+                    cached=True,
+                )
+            except AIServiceError:
+                # Reject bad cache entries and run the request normally.
+                pass
+        pending = _inflight.get(key)
+        leader = pending is None
+        if leader:
+            pending = asyncio.get_running_loop().create_future()
+            _inflight[key] = pending
+
+    if not leader and pending is not None:
+        return await asyncio.shield(pending)
+
+    deadline = asyncio.get_running_loop().time() + float(
+        getattr(settings, "ai_total_budget_seconds", 25.0) or 25.0
+    )
+    try:
+        result = await _execute(
+            messages=messages,
+            task=normalized_task,
+            settings=settings,
+            routes=routes,
+            deadline=deadline,
+            validator=validator,
+        )
+        if getattr(settings, "ai_cache_enabled", True):
+            usage_manager.put_cache(
+                key,
+                normalized_task,
+                result.provider,
+                result.model_used,
+                result.data,
+                settings,
+            )
+        if pending is not None and not pending.done():
+            pending.set_result(result)
+        return result
+    except Exception as exc:
+        if pending is not None and not pending.done():
+            pending.set_exception(exc)
+            # Mark the leader's copy as observed; followers still receive it.
+            pending.exception()
+        raise
+    finally:
+        _inflight.pop(key, None)
+
+
+async def chat_json(
+    system: str,
+    user: str,
+    *,
+    task: str = "job_description_analysis",
+    validator: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Backward-compatible facade returning ``(parsed_json, model_used)``."""
+    result = await chat_json_with_meta(system, user, task=task, validator=validator)
+    return result.data, result.model_used
+
+
+def get_ai_status() -> dict[str, Any]:
+    """Safe provider-status payload for ``GET /api/ai/status``."""
+    return build_ai_status(get_settings())
+
+
+__all__ = [
+    "AIFreePolicyError",
+    "AIQuotaExceeded",
+    "AIServiceError",
+    "AITransientError",
+    "AIResult",
+    "chat_json",
+    "chat_json_with_meta",
+    "get_ai_status",
+    "_budget_exhausted",
+    "_extract_json",
+    "_redact",
+    "_safe_http_error",
+    "_with_retries",
+]

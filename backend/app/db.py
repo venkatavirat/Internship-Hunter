@@ -86,6 +86,30 @@ def get_db() -> Generator:
         db.close()
 
 
+def _ensure_sqlite_columns() -> None:
+    """Best-effort additive migration for local SQLite (create_all won't add columns)."""
+    if not engine.dialect.name.startswith("sqlite"):
+        return
+    stmts = [
+        "ALTER TABLE job_listings ADD COLUMN country VARCHAR(120) DEFAULT ''",
+        "ALTER TABLE job_listings ADD COLUMN work_mode VARCHAR(40) DEFAULT ''",
+        "ALTER TABLE job_listings ADD COLUMN application_url TEXT DEFAULT ''",
+        "ALTER TABLE job_listings ADD COLUMN required_skills TEXT DEFAULT ''",
+        "ALTER TABLE job_listings ADD COLUMN salary_text VARCHAR(300) DEFAULT ''",
+        "ALTER TABLE job_listings ADD COLUMN discovered_at DATETIME",
+        "ALTER TABLE job_listings ADD COLUMN last_seen_at DATETIME",
+        "ALTER TABLE job_listings ADD COLUMN expires_at DATETIME",
+        "ALTER TABLE job_listings ADD COLUMN is_expired BOOLEAN DEFAULT 0",
+        "ALTER TABLE job_listings ADD COLUMN category VARCHAR(100) DEFAULT ''",
+    ]
+    with engine.begin() as conn:
+        for stmt in stmts:
+            try:
+                conn.exec_driver_sql(stmt)
+            except Exception:
+                pass
+
+
 def init_db() -> None:
     if not get_settings().db_auto_create:
         return
@@ -93,3 +117,4 @@ def init_db() -> None:
     from .models import db_models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns()

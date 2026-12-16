@@ -15,7 +15,8 @@ import app.db as db_module
 from app.db import _configured_database_url, _normalize_db_url, configure_engine, init_db
 from app.main import app
 from app.models.schemas import AnalyzeResponse, ResumeAssistResponse
-from app.services import ai_service, job_service
+from app.services import ai_policy, ai_service, ai_usage, job_service
+from app.services.ai_errors import AIFreePolicyError
 
 
 configure_engine(os.environ["DATABASE_URL"])
@@ -65,9 +66,18 @@ def test_health():
     data = r.json()
     assert data["status"] == "ok"
     assert isinstance(data["ai_configured"], bool)
-    assert data["ai_mode"] in {"gemini_direct", "litellm_proxy", "none"}
+    assert data["ai_mode"] in {
+        "gemini_direct",
+        "gemini_unverified",
+        "openrouter_free",
+        "nvidia_direct",
+        "litellm_proxy",
+        "none",
+    }
+    assert data["ai_status"] in {"verified", "unverified", "none"}
     assert "ai_provider_mode" in data
     assert "litellm_enabled" in data
+    assert "primary_provider" in data
 
 
 def test_optional_basic_auth_protects_data_routes(monkeypatch):
@@ -145,6 +155,11 @@ def test_application_crud():
     assert app["title"] == "Software Intern"
     app_id = app["id"]
 
+    # Duplicate URL should not create a second tracker record.
+    r_dup = client.post("/api/applications", json={**create, "notes": "duplicate attempt"})
+    assert r_dup.status_code == 200
+    assert r_dup.json()["id"] == app_id
+
     r = client.get("/api/applications")
     assert r.status_code == 200
     assert any(a["id"] == app_id for a in r.json())
@@ -170,33 +185,103 @@ def test_application_validation():
     assert client.post("/api/applications", json={"title": "Intern", "match_score": 101}).status_code == 422
 
 
-def test_jobs_search_normalizes(monkeypatch):
-    async def fake_detailed_search(query, limit=20):
+def test_jobs_search_persists_and_normalizes(monkeypatch):
+    async def fake_fetch(*, query, limit):
         return [
-            job_service.JobOut(
-                id="1",
-                source="remotive",
-                title="Backend Intern",
-                company="X",
-                location="Remote",
-                url="https://example.com",
-                description="Python and APIs",
-                tags=["python"],
-                posted_at="",
-                job_type="internship",
-            )
+            {
+                "external_id": "1",
+                "source": "remotive",
+                "title": "Backend Intern",
+                "company": "X",
+                "location": "Remote, India",
+                "country": "India",
+                "work_mode": "remote",
+                "url": "https://example.com/jobs/1",
+                "application_url": "https://example.com/jobs/1",
+                "description": "Python and APIs",
+                "tags": ["python"],
+                "required_skills": ["python"],
+                "salary_text": "",
+                "posted_at": "2026-01-01",
+                "job_type": "internship",
+                "category": "internship",
+                "dedupe_key": "url::https://example.com/jobs/1",
+            }
         ], ["Remotive is temporarily unavailable; results may be incomplete."]
 
-    monkeypatch.setattr("app.routers.jobs.search_jobs_detailed", fake_detailed_search)
+    monkeypatch.setattr(job_service, "_fetch_normalized", fake_fetch)
     r = client.get("/api/jobs/search", params={"q": "python intern", "limit": 5})
     assert r.status_code == 200
     data = r.json()
     assert data["query"] == "python intern"
     assert data["count"] == 1
+    assert data["total"] == 1
     assert data["results"][0]["title"] == "Backend Intern"
+    assert data["results"][0]["country"] == "India"
+    assert data["results"][0]["work_mode"] == "remote"
     assert len(data["warnings"]) == 1
 
+    # persisted: second call without discover should still return stored row
+    r2 = client.get("/api/jobs/search", params={"q": "python intern", "limit": 5, "discover": "false"})
+    assert r2.status_code == 200
+    assert r2.json()["total"] == 1
+
     assert client.get("/api/jobs/search", params={"q": ""}).status_code == 422
+
+
+def test_jobs_filters_saved_search_and_detail(monkeypatch):
+    async def fake_fetch(*, query, limit):
+        return [
+            {
+                "external_id": "r1", "source": "remotive", "title": "Backend Intern unique2", "company": "Acme",
+                "location": "Berlin", "country": "Germany", "work_mode": "onsite", "url": "https://example.com/r1",
+                "application_url": "https://example.com/r1", "description": "Python APIs unique2", "tags": ["python"],
+                "required_skills": ["python"], "salary_text": "", "posted_at": "2026-01-01", "job_type": "internship", "category": "internship",
+                "dedupe_key": "url::https://example.com/r1",
+            },
+            {
+                "external_id": "a1", "source": "arbeitnow", "title": "Frontend Intern unique2", "company": "Beta",
+                "location": "Remote", "country": "", "work_mode": "remote", "url": "https://example.com/a1",
+                "application_url": "https://example.com/a1", "description": "React UI unique2", "tags": ["react"],
+                "required_skills": ["react"], "salary_text": "", "posted_at": "2026-01-02", "job_type": "internship", "category": "internship",
+                "dedupe_key": "url::https://example.com/a1",
+            },
+        ], []
+
+    monkeypatch.setattr(job_service, "_fetch_normalized", fake_fetch)
+    r = client.get("/api/jobs/search", params={"q": "unique2", "limit": 10})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["total"] == 2
+    assert data["count"] == 2
+
+    # filter by work_mode
+    r_remote = client.get("/api/jobs/search", params={"q": "unique2", "discover": "false", "work_mode": "remote"})
+    assert r_remote.status_code == 200
+    rd = r_remote.json()
+    assert rd["total"] == 1
+    assert rd["results"][0]["source"] == "arbeitnow"
+
+    # detail
+    db_id = data["results"][0]["db_id"]
+    detail = client.get(f"/api/jobs/{db_id}")
+    assert detail.status_code == 200
+    assert detail.json()["db_id"] == db_id
+
+    # saved searches CRUD
+    c = client.post("/api/saved-searches", json={"name": "Remote interns", "query": "unique2", "filters": {"work_mode": "remote"}})
+    assert c.status_code == 200
+    sid = c.json()["id"]
+    lst = client.get("/api/saved-searches")
+    assert lst.status_code == 200
+    assert any(x["id"] == sid for x in lst.json())
+    u = client.put(f"/api/saved-searches/{sid}", json={"name": "Remote React interns", "query": "react intern", "filters": {"work_mode": "remote"}})
+    assert u.status_code == 200
+    assert u.json()["name"] == "Remote React interns"
+    d = client.delete(f"/api/saved-searches/{sid}")
+    assert d.status_code == 200
+    lst2 = client.get("/api/saved-searches")
+    assert all(x["id"] != sid for x in lst2.json())
 
 
 def _analysis_fixture() -> AnalyzeResponse:
@@ -399,6 +484,164 @@ def test_chat_json_reports_missing_provider(monkeypatch):
     except ai_service.AIServiceError as exc:
         assert "not configured" in str(exc)
 
+def test_ai_status_endpoint_shape_and_no_secrets(monkeypatch):
+    fake_key = "fake-openrouter-secret-999999"
+    monkeypatch.setattr(
+        ai_service,
+        "get_settings",
+        lambda: SimpleNamespace(
+            ai_provider_mode="auto",
+            ai_paid_usage_ceiling_inr=0.0,
+            ai_daily_request_limit=200,
+            ai_provider_daily_request_limit=100,
+            ai_openrouter_daily_request_limit=50,
+            ai_cache_enabled=True,
+            ai_cache_ttl_seconds=3600,
+            ai_circuit_failure_threshold=3,
+            ai_circuit_cooldown_seconds=300,
+            ai_prompt_version="test-v1",
+            ai_task_routes_json="",
+            gemini_api_key="",
+            gemini_model="gemini-3.5-flash-lite",
+            gemini_fallback_models="",
+            gemini_free_models="gemini-3.5-flash-lite",
+            openrouter_api_key=fake_key,
+            openrouter_enabled=True,
+            openrouter_model="meta/muse-ember-1.1:free",
+            openrouter_free_models="meta/muse-ember-1.1:free",
+            openrouter_base_url="https://openrouter.ai/api/v1",
+            nvidia_api_key="",
+            nvidia_enabled=False,
+            nvidia_free_tier_confirmed=False,
+            nvidia_model="meta/llama-3.1-8b-instruct",
+            nvidia_fallback_models="",
+            nvidia_free_models="meta/llama-3.1-8b-instruct",
+            ollama_enabled=False,
+            ollama_base_url="http://127.0.0.1:11434",
+            ollama_model="",
+            ollama_free_models="",
+            litellm_enabled=False,
+            litellm_base_url="http://127.0.0.1:4000",
+            litellm_model="internship-hunter",
+            litellm_master_key="",
+            litellm_free_models="",
+        ),
+    )
+    r = client.get("/api/ai/status")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["paid_usage_ceiling_inr"] == 0.0
+    assert "providers" in data and "gemini" in data["providers"]
+    assert "openrouter" in data["providers"]
+    assert data["providers"]["openrouter"]["configured"] is True
+    assert data["providers"]["openrouter"]["available"] is False  # never verified by key presence
+    assert "routes" in data
+    assert fake_key not in r.text
+
+
+def test_free_policy_rejects_paid_or_unknown_model():
+    settings = SimpleNamespace(
+        gemini_free_models="gemini-3.5-flash-lite",
+        openrouter_free_models="meta/muse-ember-1.1:free",
+        nvidia_free_models="",
+        ollama_free_models="",
+        litellm_free_models="",
+    )
+    try:
+        ai_policy.validate_candidate("openrouter", "openai/gpt-4o", settings)
+        raise AssertionError("expected rejection")
+    except AIFreePolicyError as exc:
+        msg = str(exc).lower()
+        assert "not an approved free model" in msg or "not in the free allowlist" in msg
+
+    try:
+        ai_policy.validate_candidate("gemini", "gemini-1.5-pro", settings)
+        raise AssertionError("expected rejection")
+    except AIFreePolicyError:
+        pass
+
+
+def test_openrouter_catalog_rejects_non_free(monkeypatch):
+    settings = SimpleNamespace(
+        openrouter_base_url="https://openrouter.ai/api/v1",
+        openrouter_api_key="",
+        ai_openrouter_catalog_ttl_seconds=3600,
+        openrouter_free_models="meta/muse-ember-1.1:free",
+    )
+    ai_policy._OPENROUTER_CATALOG = {"fetched_at": 10**12, "models": {"meta/muse-ember-1.1:free": {"id":"meta/muse-ember-1.1:free","pricing":{"prompt":"0","completion":"0"},"supported_parameters":["structured_outputs"]}}}
+    ok, _ = asyncio.run(ai_policy.verify_openrouter_model("meta/muse-ember-1.1:free", settings))
+    assert ok is True
+    bad, reason = asyncio.run(ai_policy.verify_openrouter_model("openai/gpt-4o", settings))
+    assert bad is False
+    assert "free" in reason.lower()
+
+def test_chat_json_falls_back_to_verified_free_provider(monkeypatch):
+    settings = SimpleNamespace(
+        ai_provider_mode="auto",
+        ai_paid_usage_ceiling_inr=0.0,
+        ai_daily_request_limit=200,
+        ai_provider_daily_request_limit=100,
+        ai_openrouter_daily_request_limit=50,
+        ai_cache_enabled=False,
+        ai_cache_ttl_seconds=0,
+        ai_circuit_failure_threshold=3,
+        ai_circuit_cooldown_seconds=300,
+        ai_prompt_version="test-v1",
+        ai_task_routes_json='{"job_description_analysis":["gemini/gemini-3.5-flash-lite","openrouter/meta/muse-ember-1.1:free"]}',
+        ai_total_budget_seconds=5,
+        ai_max_retries=1,
+        ai_retry_delay_seconds=0,
+        gemini_api_key="g",
+        gemini_model="gemini-3.5-flash-lite",
+        gemini_fallback_models="",
+        gemini_free_models="gemini-3.5-flash-lite",
+        gemini_timeout_seconds=1,
+        openrouter_api_key="o",
+        openrouter_enabled=True,
+        openrouter_model="meta/muse-ember-1.1:free",
+        openrouter_free_models="meta/muse-ember-1.1:free",
+        openrouter_base_url="https://openrouter.ai/api/v1",
+        openrouter_timeout_seconds=1,
+        nvidia_api_key="",
+        nvidia_enabled=False,
+        nvidia_free_tier_confirmed=False,
+        nvidia_model="",
+        nvidia_fallback_models="",
+        nvidia_free_models="",
+        ollama_enabled=False,
+        ollama_base_url="http://127.0.0.1:11434",
+        ollama_model="",
+        ollama_free_models="",
+        litellm_enabled=False,
+        litellm_base_url="http://127.0.0.1:4000",
+        litellm_model="",
+        litellm_master_key="",
+        litellm_free_models="",
+    )
+    monkeypatch.setattr(ai_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(ai_service.usage_manager, "reserve", lambda *a, **k: ai_usage.UsageReservation(True))
+    monkeypatch.setattr(ai_service.usage_manager, "record_failure", lambda *a, **k: None)
+    monkeypatch.setattr(ai_service.usage_manager, "record_success", lambda *a, **k: None)
+    monkeypatch.setattr(ai_service.usage_manager, "get_cache", lambda *a, **k: None)
+    monkeypatch.setattr(ai_service.usage_manager, "put_cache", lambda *a, **k: None)
+
+    async def fail_gemini(*args, **kwargs):
+        raise ai_service.AITransientError("temporary gemini failure")
+    async def ok_openrouter(*args, **kwargs):
+        return ai_service.ai_providers.ProviderResponse(text='{"ok":true}', model_used="meta/muse-ember-1.1:free", tokens={"prompt_tokens":1,"completion_tokens":1,"total_tokens":2})
+    async def verify_openrouter(model, s):
+        return True, ""
+
+    monkeypatch.setattr(ai_service.ai_providers, "call_gemini", fail_gemini)
+    monkeypatch.setattr(ai_service.ai_providers, "call_openrouter", ok_openrouter)
+    monkeypatch.setattr(ai_service.ai_policy, "verify_openrouter_model", verify_openrouter)
+
+    data, model = asyncio.run(ai_service.chat_json("system", "user", task="job_description_analysis"))
+    assert data["ok"] is True
+    assert "muse-ember" in model
+
+
+
 
 # Live AI test: opt-in so normal CI runs stay offline/free-quota-safe.
 # Run with: RUN_LIVE_AI_TESTS=1 python -m pytest -q -k live_gemini
@@ -486,3 +729,122 @@ def test_automation_run_queues_manual_review(monkeypatch):
 
     apps = client.get('/api/applications').json()
     assert any(a['url'] == 'https://example.com/job1' for a in apps)
+
+
+def test_profile_includes_extra_fields_and_persists():
+    payload = {
+        "name": "Test User",
+        "email": "test@example.com",
+        "location": "Mumbai",
+        "education": "B.Tech CSE",
+        "skills": "Python, React",
+        "interests": "Backend",
+        "resume_text": "Resume body",
+        "phone": "+91-90000-00000",
+        "links": "https://github.com/test",
+        "projects": "Internship Hunter - built job tracker",
+        "experience": "Intern at Example Co",
+        "certifications": "AWS CCP",
+    }
+    r = client.put("/api/profile", json=payload)
+    assert r.status_code == 200
+    data = r.json()
+    for k in ["phone", "links", "projects", "experience", "certifications"]:
+        assert data[k] == payload[k]
+    g = client.get("/api/profile")
+    assert g.status_code == 200
+    gd = g.json()
+    assert gd["projects"] == payload["projects"]
+    assert gd["experience"] == payload["experience"]
+
+
+def test_resume_extract_txt_returns_structured_fields():
+    files = {"file": ("resume.txt", b"Jane Doe\njane@example.com\n+1 555 111 2222\n\nSkills\nPython, SQL\n\nEducation\nBSc Computer Science\n\nProjects\nBuilt API service\n", "text/plain")}
+    r = client.post("/api/resume/extract", files=files)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["filename"] == "resume.txt"
+    assert data["characters"] > 10
+    assert "structured" in data
+    s = data["structured"]
+    assert s["email"] == "jane@example.com"
+    assert any("Python" in x for x in s["skills"])
+    assert any("BSc" in x or "Computer" in x for x in s["education"])
+    assert any("API" in x for x in s["projects"])
+
+
+def test_resume_extract_rejects_unsupported_type():
+    files = {"file": ("resume.exe", b"MZ-binary", "application/octet-stream")}
+    r = client.post("/api/resume/extract", files=files)
+    assert r.status_code == 400
+    assert "Unsupported" in r.json()["detail"]
+
+
+def test_resume_extract_docx_minimal():
+    import io, zipfile
+    doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' \
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' \
+        '<w:body>' \
+        '<w:p><w:r><w:t>John Smith</w:t></w:r></w:p>' \
+        '<w:p><w:r><w:t>john.smith@example.com</w:t></w:r></w:p>' \
+        '<w:p><w:r><w:t>Skills</w:t></w:r></w:p>' \
+        '<w:p><w:r><w:t>Python, FastAPI</w:t></w:r></w:p>' \
+        '<w:p><w:r><w:t>Education</w:t></w:r></w:p>' \
+        '<w:p><w:r><w:t>BEng Software Engineering</w:t></w:r></w:p>' \
+        '</w:body></w:document>'
+    content_types = '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+    rels = '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", doc)
+    files = {"file": ("resume.docx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}
+    r = client.post("/api/resume/extract", files=files)
+    assert r.status_code == 200
+    data = r.json()
+    assert "John Smith" in data["text"]
+    assert data["structured"]["email"] == "john.smith@example.com"
+    assert any("Python" in s for s in data["structured"]["skills"])
+
+
+def test_resume_version_create_list_compare():
+    v1 = {
+        "kind": "uploaded",
+        "label": "Original upload",
+        "source_filename": "resume.txt",
+        "resume_text": "Name\nSkills\nPython\nProjects\nBuilt app",
+        "structured": {"skills": ["Python"]},
+    }
+    r1 = client.post("/api/resume/versions", json=v1)
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["id"] > 0
+    assert d1["kind"] == "uploaded"
+
+    v2 = {
+        "kind": "tailored",
+        "label": "Tailored for Backend Intern",
+        "resume_text": "Name\nSkills\nPython, SQL\nProjects\nBuilt app\nExperience\nInterned",
+        "structured": {"skills": ["Python", "SQL"]},
+        "tailored_summary": "Tailored summary",
+        "suggested_bullets": ["Built API"],
+        "target_role": "Backend Intern",
+    }
+    r2 = client.post("/api/resume/versions", json=v2)
+    assert r2.status_code == 200
+    d2 = r2.json()
+
+    ls = client.get("/api/resume/versions")
+    assert ls.status_code == 200
+    ids = [x["id"] for x in ls.json()]
+    assert d1["id"] in ids and d2["id"] in ids
+
+    cmp = client.get(f"/api/resume/versions/compare?left_id={d1['id']}&right_id={d2['id']}")
+    assert cmp.status_code == 200
+    cd = cmp.json()
+    assert cd["left_id"] == d1["id"]
+    assert cd["right_id"] == d2["id"]
+    assert isinstance(cd["added_lines"], list)
+    assert isinstance(cd["removed_lines"], list)
+    assert cd["summary_changed"] is True

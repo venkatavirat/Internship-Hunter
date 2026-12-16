@@ -69,7 +69,27 @@ export const api = {
   health: () => request('/health'),
   getProfile: () => request('/profile'),
   saveProfile: (payload) => request('/profile', { method: 'PUT', body: JSON.stringify(payload) }),
-  searchJobs: (q, limit = 20) => request(`/jobs/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  searchJobs: (q, opts = {}) => {
+    const o = (typeof opts === 'number') ? { limit: opts } : (opts || {});
+    const params = new URLSearchParams();
+    params.set('q', q || 'intern');
+    params.set('limit', String(o.limit ?? 20));
+    params.set('page', String(o.page ?? 1));
+    if (o.source) params.set('source', o.source);
+    if (o.location) params.set('location', o.location);
+    if (o.country) params.set('country', o.country);
+    if (o.work_mode) params.set('work_mode', o.work_mode);
+    if (o.category) params.set('category', o.category);
+    if (o.sort) params.set('sort', o.sort);
+    if (o.include_expired) params.set('include_expired', 'true');
+    if (o.discover === false) params.set('discover', 'false');
+    return request(`/jobs/search?${params.toString()}`);
+  },
+  getJob: (id) => request(`/jobs/${id}`),
+  listSavedSearches: () => request('/saved-searches'),
+  createSavedSearch: (payload) => request('/saved-searches', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSavedSearch: (id, payload) => request(`/saved-searches/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteSavedSearch: (id) => request(`/saved-searches/${id}`, { method: 'DELETE' }),
   analyze: (payload) => request('/analyze', { method: 'POST', body: JSON.stringify(payload) }),
   resumeAssist: (payload) => request('/resume/assist', { method: 'POST', body: JSON.stringify(payload) }),
   extractResume: async (file) => {
@@ -98,6 +118,9 @@ export const api = {
       clearTimeout(timer);
     }
   },
+  listResumeVersions: () => request('/resume/versions'),
+  createResumeVersion: (payload) => request('/resume/versions', { method: 'POST', body: JSON.stringify(payload) }),
+  compareResumeVersions: (leftId, rightId) => request(`/resume/versions/compare?left_id=${encodeURIComponent(leftId)}&right_id=${encodeURIComponent(rightId)}`),
   listApplications: () => request('/applications'),
   createApplication: (payload) => request('/applications', { method: 'POST', body: JSON.stringify(payload) }),
   updateApplication: (id, payload) => request(`/applications/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
@@ -108,6 +131,7 @@ export const api = {
   pauseAutomation: () => request('/automation/pause', { method: 'POST' }),
   resumeAutomation: () => request('/automation/resume', { method: 'POST' }),
   stopAutomation: () => request('/automation/stop', { method: 'POST' }),
+  aiStatus: () => request('/ai/status'),
   downloadTailoredPdf: async (payload) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90000);
@@ -132,6 +156,33 @@ export const api = {
     } catch (err) {
       if (err instanceof AuthRequiredError) throw err;
       if (err.name === 'AbortError') throw new Error('PDF generation timed out. Please try again.');
+      throw err;
+    } finally { clearTimeout(timer); }
+  },
+  downloadTailoredDocx: async (payload) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
+    try {
+      const res = await fetch(`${API_BASE}/resume/tailored-docx`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      if (res.status === 401) throw new AuthRequiredError();
+      if (!res.ok) {
+        const text = await res.text();
+        let data = null; try { data = JSON.parse(text); } catch { data = text; }
+        throw new Error(normalizeError(data, res.status));
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'tailored_resume.docx'; a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) throw err;
+      if (err.name === 'AbortError') throw new Error('DOCX generation timed out. Please try again.');
       throw err;
     } finally { clearTimeout(timer); }
   },

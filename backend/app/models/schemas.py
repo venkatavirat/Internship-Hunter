@@ -4,6 +4,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class AIUsageSummary(BaseModel):
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    estimated_cost_inr: float = 0.0
+
+
 class HealthResponse(BaseModel):
     status: str
     app: str
@@ -12,16 +19,24 @@ class HealthResponse(BaseModel):
     ai_mode: str
     ai_provider_mode: str
     litellm_enabled: bool
+    ai_status: str = "none"
+    ai_verified: bool = False
+    primary_provider: str = "none"
 
 
 class ProfileIn(BaseModel):
     name: str = Field(default="", max_length=200)
     email: str = Field(default="", max_length=200)
     location: str = Field(default="", max_length=200)
-    education: str = Field(default="", max_length=1000)
+    education: str = Field(default="", max_length=4000)
     skills: str = Field(default="", max_length=4000)
     interests: str = Field(default="", max_length=4000)
     resume_text: str = Field(default="", max_length=50000)
+    phone: str = Field(default="", max_length=100)
+    links: str = Field(default="", max_length=2000)
+    projects: str = Field(default="", max_length=8000)
+    experience: str = Field(default="", max_length=8000)
+    certifications: str = Field(default="", max_length=4000)
 
 
 class ProfileOut(ProfileIn):
@@ -31,24 +46,118 @@ class ProfileOut(ProfileIn):
     model_config = {"from_attributes": True}
 
 
+class ResumeStructured(BaseModel):
+    name: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = ""
+    education: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    projects: list[str] = Field(default_factory=list)
+    experience: list[str] = Field(default_factory=list)
+    certifications: list[str] = Field(default_factory=list)
+    links: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ResumeExtractResponse(BaseModel):
+    filename: str
+    characters: int
+    text: str
+    structured: ResumeStructured
+
+
+class ResumeVersionCreate(BaseModel):
+    kind: str = Field(default="uploaded", max_length=50)
+    label: str = Field(default="", max_length=300)
+    source_filename: str = Field(default="", max_length=300)
+    target_role: str = Field(default="", max_length=200)
+    job_description: str = Field(default="", max_length=30000)
+    resume_text: str = Field(min_length=1, max_length=50000)
+    structured: dict[str, Any] = Field(default_factory=dict)
+    tailored_summary: str = Field(default="", max_length=10000)
+    suggested_bullets: list[str] = Field(default_factory=list)
+
+
+class ResumeVersionOut(BaseModel):
+    id: int
+    profile_id: int
+    kind: str
+    label: str
+    source_filename: str
+    target_role: str
+    job_description: str
+    resume_text: str
+    structured: dict[str, Any] = Field(default_factory=dict)
+    tailored_summary: str = ""
+    suggested_bullets: list[str] = Field(default_factory=list)
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ResumeCompareResponse(BaseModel):
+    left_id: int
+    right_id: int
+    left_label: str = ""
+    right_label: str = ""
+    summary_changed: bool = False
+    added_bullets: list[str] = Field(default_factory=list)
+    removed_bullets: list[str] = Field(default_factory=list)
+    added_lines: list[str] = Field(default_factory=list)
+    removed_lines: list[str] = Field(default_factory=list)
+
+
+
 class JobOut(BaseModel):
     id: str
+    db_id: int | None = None
     source: str
     title: str
     company: str
     location: str = ""
+    country: str = ""
+    work_mode: str = ""  # remote/hybrid/onsite/unknown
     url: str = ""
+    application_url: str = ""
     description: str = ""
     tags: list[str] = Field(default_factory=list)
+    required_skills: list[str] = Field(default_factory=list)
+    salary_text: str = ""
     posted_at: str = ""
+    discovered_at: str = ""
+    last_seen_at: str = ""
+    is_expired: bool = False
     job_type: str = ""
+    category: str = ""
 
 
 class JobSearchResponse(BaseModel):
     query: str
     count: int
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
     results: list[JobOut]
     warnings: list[str] = Field(default_factory=list)
+    filters_applied: dict[str, Any] = Field(default_factory=dict)
+
+
+class SavedSearchIn(BaseModel):
+    name: str = Field(default="", max_length=200)
+    query: str = Field(default="intern", max_length=200)
+    filters: dict[str, Any] = Field(default_factory=dict)
+
+
+class SavedSearchOut(BaseModel):
+    id: int
+    name: str
+    query: str
+    filters: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
 
 
 class AnalyzeRequest(BaseModel):
@@ -87,6 +196,8 @@ class AnalyzeResponse(BaseModel):
     analysis: JDAnalysis
     suitability: SuitabilityResult
     model_used: str = ""
+    provider_used: str = ""
+    usage: AIUsageSummary = Field(default_factory=AIUsageSummary)
     warning: str = ""
 
 
@@ -103,6 +214,8 @@ class ResumeAssistResponse(BaseModel):
     formatting_tips: list[str] = Field(default_factory=list)
     caution: str = "Suggestions are based on your provided resume and the job description. Do not add claims you cannot support."
     model_used: str = ""
+    provider_used: str = ""
+    usage: AIUsageSummary = Field(default_factory=AIUsageSummary)
     warning: str = ""
 
 
@@ -200,3 +313,38 @@ class AutomationRunRequest(BaseModel):
 class AutomationRunResult(BaseModel):
     run: AutomationRunOut
     status: AutomationStatusOut
+
+
+class AIProviderStatusOut(BaseModel):
+    configured: bool
+    enabled: bool
+    verified: bool
+    available: bool
+    state: str
+    models: list[str] = Field(default_factory=list)
+    local_daily: dict[str, int] = Field(default_factory=dict)
+    provider_quota: str = ""
+    last_success_at: str | None = None
+    last_success_model: str = ""
+    last_success_task: str = ""
+    last_error_at: str | None = None
+    last_error: str = ""
+    circuit_open_until: str | None = None
+    rate_limited_until: str | None = None
+
+
+class AIStatusOut(BaseModel):
+    primary_provider: str
+    fallback_provider: str
+    last_successful_request: dict[str, Any] | None = None
+    recent_errors: list[dict[str, Any]] = Field(default_factory=list)
+    usage: dict[str, Any] = Field(default_factory=dict)
+    providers: dict[str, AIProviderStatusOut] = Field(default_factory=dict)
+    routes: dict[str, list[str]] = Field(default_factory=dict)
+    free_models: dict[str, list[str]] = Field(default_factory=dict)
+    paid_usage_ceiling_inr: float = 0.0
+    prompt_version: str = ""
+    cache_enabled: bool = True
+    policy_error: str = ""
+    usage_error: str = ""
+    notes: str = ""

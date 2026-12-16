@@ -9,6 +9,11 @@ const emptyProfile = {
   skills: '',
   interests: '',
   resume_text: '',
+  phone: '',
+  links: '',
+  projects: '',
+  experience: '',
+  certifications: '',
 }
 
 function profileToForm(profile) {
@@ -20,6 +25,11 @@ function profileToForm(profile) {
     skills: profile.skills || '',
     interests: profile.interests || '',
     resume_text: profile.resume_text || '',
+    phone: profile.phone || '',
+    links: profile.links || '',
+    projects: profile.projects || '',
+    experience: profile.experience || '',
+    certifications: profile.certifications || '',
   }
 }
 
@@ -57,6 +67,11 @@ export function useDashboardState(setTab) {
   const [jobWarnings, setJobWarnings] = useState([])
   const [jobsSearched, setJobsSearched] = useState('')
   const [savingJobId, setSavingJobId] = useState(null)
+  const [jobFilters, setJobFilters] = useState({ source: '', location: '', country: '', work_mode: '', category: '', sort: 'recent', include_expired: false })
+  const [jobPage, setJobPage] = useState(1)
+  const [jobTotal, setJobTotal] = useState(0)
+  const [savedSearches, setSavedSearches] = useState([])
+  const [selectedJob, setSelectedJob] = useState(null)
 
   const [jdText, setJdText] = useState('')
   const [analyzeResume, setAnalyzeResume] = useState('')
@@ -73,6 +88,11 @@ export function useDashboardState(setTab) {
   const [resumeLoading, setResumeLoading] = useState(false)
   const [resumeErr, setResumeErr] = useState('')
   const [resumeMsg, setResumeMsg] = useState('')
+  const [resumeStructured, setResumeStructured] = useState(null)
+  const [resumeVersions, setResumeVersions] = useState([])
+  const [resumeCompareLeft, setResumeCompareLeft] = useState('')
+  const [resumeCompareRight, setResumeCompareRight] = useState('')
+  const [resumeCompare, setResumeCompare] = useState(null)
 
   const [apps, setApps] = useState([])
   const [appsLoading, setAppsLoading] = useState(false)
@@ -87,6 +107,10 @@ export function useDashboardState(setTab) {
   const [automationErr, setAutomationErr] = useState('')
   const [automationMsg, setAutomationMsg] = useState('')
 
+  const [aiStatusDetail, setAiStatusDetail] = useState(null)
+  const [aiStatusLoading, setAiStatusLoading] = useState(false)
+  const [aiStatusErr, setAiStatusErr] = useState('')
+
   const handleApiError = useCallback((error, setError, epoch) => {
     if (epoch !== undefined && epoch !== authEpochRef.current) return
     const needsAuth = error instanceof AuthRequiredError
@@ -99,6 +123,23 @@ export function useDashboardState(setTab) {
     }
     if (setError) setError(error.message)
   }, [])
+
+  const loadAiStatus = useCallback(async () => {
+    const epoch = authEpochRef.current
+    setAiStatusLoading(true)
+    setAiStatusErr('')
+    try {
+      const data = await api.aiStatus()
+      if (epoch !== authEpochRef.current) return false
+      setAiStatusDetail(data)
+      return true
+    } catch (error) {
+      handleApiError(error, setAiStatusErr, epoch)
+      return false
+    } finally {
+      if (epoch === authEpochRef.current) setAiStatusLoading(false)
+    }
+  }, [handleApiError])
 
   const loadAutomation = useCallback(async () => {
     const epoch = authEpochRef.current
@@ -164,12 +205,23 @@ export function useDashboardState(setTab) {
     }
   }, [handleApiError])
 
+  const loadSavedSearches = useCallback(async () => {
+    try {
+      const data = await api.listSavedSearches()
+      setSavedSearches(Array.isArray(data) ? data : [])
+    } catch {
+      // non-fatal
+    }
+  }, [])
+
   useEffect(() => {
     api.health().then(setHealth).catch((error) => setHealthError(error.message))
     loadProfile()
     loadApps()
     loadAutomation()
-  }, [loadProfile, loadApps, loadAutomation])
+    loadAiStatus()
+    loadSavedSearches()
+  }, [loadProfile, loadApps, loadAutomation, loadAiStatus, loadSavedSearches])
 
   async function onSubmitAuth(event) {
     event.preventDefault()
@@ -184,8 +236,9 @@ export function useDashboardState(setTab) {
     const profileOk = await loadProfile()
     const appsOk = await loadApps()
     const autoOk = await loadAutomation()
+    const aiOk = await loadAiStatus()
     setAuthLoading(false)
-    if (profileOk && appsOk && autoOk) {
+    if (profileOk && appsOk && autoOk && aiOk) {
       setAuthRequired(false)
       setAuthPass('')
       setAuthError('')
@@ -217,25 +270,74 @@ export function useDashboardState(setTab) {
     }
   }
 
-  async function onSearch(event) {
-    event?.preventDefault()
-    if (!query.trim()) {
+
+
+  async function onSearch(event, overrides = {}) {
+    event?.preventDefault?.()
+    const q = (overrides.query ?? query).trim()
+    if (!q) {
       setJobsErr('Enter search keywords, for example "python intern".')
       return
     }
+    const nextPage = overrides.page ?? 1
+    const filters = { ...jobFilters, ...(overrides.filters || {}) }
     setJobsLoading(true)
     setJobsErr('')
     setJobWarnings([])
     try {
-      const data = await api.searchJobs(query.trim(), 20)
+      const data = await api.searchJobs(q, { ...filters, page: nextPage, limit: 20, discover: overrides.discover ?? true })
       setJobs(data.results || [])
-      setJobsSearched(data.query)
+      setJobsSearched(data.query || q)
       setJobWarnings(data.warnings || [])
+      setJobTotal(data.total || 0)
+      setJobPage(data.page || nextPage)
+      if (overrides.query !== undefined) setQuery(overrides.query)
+      if (overrides.filters) setJobFilters(filters)
     } catch (error) {
       handleApiError(error, setJobsErr)
       setJobs([])
+      setJobTotal(0)
     } finally {
       setJobsLoading(false)
+    }
+  }
+
+  async function onSaveSearch() {
+    const name = window.prompt('Name this saved search:', query.trim() || 'Saved search')
+    if (!name) return
+    try {
+      await api.createSavedSearch({ name: name.trim(), query: query.trim() || 'intern', filters: jobFilters })
+      await loadSavedSearches()
+    } catch (error) {
+      handleApiError(error, setJobsErr)
+    }
+  }
+
+  async function onApplySavedSearch(item) {
+    setQuery(item.query || 'intern')
+    setJobFilters({ source: '', location: '', country: '', work_mode: '', category: '', sort: 'recent', include_expired: false, ...(item.filters || {}) })
+    await onSearch(null, { query: item.query || 'intern', filters: item.filters || {}, page: 1, discover: false })
+  }
+
+  async function onDeleteSavedSearch(id) {
+    try {
+      await api.deleteSavedSearch(id)
+      await loadSavedSearches()
+    } catch (error) {
+      handleApiError(error, setJobsErr)
+    }
+  }
+
+  async function openJobDetails(job) {
+    try {
+      if (job.db_id) {
+        const full = await api.getJob(job.db_id)
+        setSelectedJob(full)
+      } else {
+        setSelectedJob(job)
+      }
+    } catch {
+      setSelectedJob(job)
     }
   }
 
@@ -345,20 +447,87 @@ export function useDashboardState(setTab) {
     }
   }
 
+  const loadResumeVersions = useCallback(async () => {
+    try {
+      const data = await api.listResumeVersions()
+      setResumeVersions(Array.isArray(data) ? data : [])
+    } catch {
+      // non-fatal; versions panel shows empty
+    }
+  }, [])
+
   async function onResumeUpload(event) {
     const file = event.target.files?.[0]
     if (!file) return
     setResumeErr('')
     setResumeMsg('')
+    setResumeStructured(null)
     try {
       const data = await api.extractResume(file)
       setResumeText(data.text || '')
       setAnalyzeResume((previous) => previous || data.text || '')
-      setResumeMsg(`Extracted text from ${data.filename} (${data.characters} chars). Review and edit before saving.`)
+      setResumeStructured(data.structured || null)
+      setResumeMsg(`Extracted text from ${data.filename} (${data.characters} chars). Review extracted fields before applying/saving.`)
     } catch (error) {
       handleApiError(error, setResumeErr)
     } finally {
       event.target.value = ''
+    }
+  }
+
+  function applyExtractedToProfile() {
+    if (!resumeStructured) return
+    setProfile((prev) => {
+      const next = { ...prev }
+      if (resumeStructured.name && !prev.name) next.name = resumeStructured.name
+      if (resumeStructured.email && !prev.email) next.email = resumeStructured.email
+      if (resumeStructured.phone && !prev.phone) next.phone = resumeStructured.phone
+      if (resumeStructured.location && !prev.location) next.location = resumeStructured.location
+      if (Array.isArray(resumeStructured.skills) && resumeStructured.skills.length && !prev.skills) next.skills = resumeStructured.skills.join(', ')
+      if (Array.isArray(resumeStructured.education) && resumeStructured.education.length && !prev.education) next.education = resumeStructured.education.join('\n')
+      if (Array.isArray(resumeStructured.projects) && resumeStructured.projects.length && !prev.projects) next.projects = resumeStructured.projects.join('\n')
+      if (Array.isArray(resumeStructured.experience) && resumeStructured.experience.length && !prev.experience) next.experience = resumeStructured.experience.join('\n')
+      if (Array.isArray(resumeStructured.certifications) && resumeStructured.certifications.length && !prev.certifications) next.certifications = resumeStructured.certifications.join('\n')
+      if (Array.isArray(resumeStructured.links) && resumeStructured.links.length && !prev.links) next.links = resumeStructured.links.join('\n')
+      if (resumeText && !prev.resume_text) next.resume_text = resumeText
+      return next
+    })
+    setResumeMsg('Extracted fields applied to the profile form (empty fields only). Review and click Save profile.')
+    setTab('profile')
+  }
+
+  async function saveResumeVersion(kind = 'uploaded', label = '') {
+    if (!resumeText.trim()) { setResumeErr('No resume text to save.'); return }
+    setResumeErr(''); setResumeMsg('')
+    try {
+      const payload = {
+        kind,
+        label: label || (kind === 'tailored' ? `Tailored ${resumeTargetRole || 'resume'}` : `Uploaded resume`),
+        source_filename: '',
+        target_role: resumeTargetRole || '',
+        job_description: resumeJd || '',
+        resume_text: resumeText,
+        structured: resumeStructured || {},
+        tailored_summary: resumeResult?.tailored_summary || '',
+        suggested_bullets: resumeResult?.suggested_bullets || [],
+      }
+      await api.createResumeVersion(payload)
+      setResumeMsg('Resume version saved.')
+      await loadResumeVersions()
+    } catch (error) {
+      handleApiError(error, setResumeErr)
+    }
+  }
+
+  async function compareSelectedVersions() {
+    if (!resumeCompareLeft || !resumeCompareRight) { setResumeErr('Select two versions to compare.'); return }
+    if (resumeCompareLeft === resumeCompareRight) { setResumeErr('Select two different versions.'); return }
+    setResumeErr('')
+    try {
+      const data = await api.compareResumeVersions(resumeCompareLeft, resumeCompareRight)
+      setResumeCompare(data)
+    } catch (error) {
+      handleApiError(error, setResumeErr)
     }
   }
 
@@ -376,6 +545,25 @@ export function useDashboardState(setTab) {
         target_role: resumeTargetRole,
       })
       setResumeMsg('Tailored resume PDF downloaded. Review it before using.')
+    } catch (error) {
+      handleApiError(error, setResumeErr)
+    }
+  }
+
+  async function onDownloadTailoredDocx() {
+    if (resumeJd.trim().length < 20 || resumeText.trim().length < 20) {
+      setResumeErr('Provide a job description and resume text of at least 20 characters each.')
+      return
+    }
+    setResumeErr('')
+    setResumeMsg('')
+    try {
+      await api.downloadTailoredDocx({
+        job_description: resumeJd,
+        resume_text: resumeText,
+        target_role: resumeTargetRole,
+      })
+      setResumeMsg('Tailored resume DOCX downloaded. Review it before using.')
     } catch (error) {
       handleApiError(error, setResumeErr)
     }
@@ -486,13 +674,17 @@ export function useDashboardState(setTab) {
 
   return {
     health, healthError, aiStatus,
+    aiStatusDetail, aiStatusLoading, aiStatusErr, loadAiStatus,
     authRequired, authUser, setAuthUser, authPass, setAuthPass, authError, authLoading, onSubmitAuth,
     profile, setProfile, profileMsg, profileErr, profileSaving, onSaveProfile,
     query, setQuery, jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, savingJobId, onSearch, prepareJobAnalysis, saveJob,
+    jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, loadSavedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch, selectedJob, setSelectedJob, openJobDetails,
     jdText, setJdText, analyzeResume, setAnalyzeResume, analyzeSkills, setAnalyzeSkills, analyzeInterests, setAnalyzeInterests,
     analysis, analyzeLoading, analyzeErr, onAnalyze, saveAnalysisToTracker,
     resumeTargetRole, setResumeTargetRole, resumeJd, setResumeJd, resumeText, setResumeText,
-    resumeResult, resumeLoading, resumeErr, resumeMsg, onResumeAssist, onResumeUpload, onDownloadTailoredPdf,
+    resumeResult, resumeLoading, resumeErr, resumeMsg, onResumeAssist, onResumeUpload, onDownloadTailoredPdf, onDownloadTailoredDocx,
+    resumeStructured, applyExtractedToProfile, resumeVersions, loadResumeVersions, saveResumeVersion,
+    resumeCompareLeft, setResumeCompareLeft, resumeCompareRight, setResumeCompareRight, resumeCompare, compareSelectedVersions,
     apps, setApps, appsLoading, appsErr, updatingAppId, loadApps, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
     automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationErr, automationMsg,
     loadAutomation, onSaveAutomationSettings, onRunAutomation, onPauseAutomation, onResumeAutomation, onStopAutomation,

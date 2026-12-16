@@ -1,10 +1,16 @@
 import io
+import json
+import re
+import zipfile
+from difflib import unified_diff
+from typing import Any
+from xml.etree import ElementTree as ET
 
 import pdfplumber
 
-from ..models.schemas import ResumeAssistRequest, ResumeAssistResponse
-from .ai_service import chat_json
-
+from ..models.schemas import AIUsageSummary, ResumeAssistRequest, ResumeAssistResponse, ResumeStructured
+from .ai_errors import AITransientError
+from .ai_service import chat_json_with_meta
 
 SYSTEM = """You are a resume assistant for internship applications.
 Return ONLY a JSON object. No markdown.
@@ -17,6 +23,17 @@ Schema:
   "keywords_to_add": ["string"],
   "formatting_tips": ["string"]
 }"""
+
+
+def _validate_payload(raw: dict[str, Any]) -> None:
+    summary = str(raw.get("tailored_summary") or "").strip()
+    bullets = raw.get("suggested_bullets")
+    if not summary and (not isinstance(bullets, list) or not bullets):
+        raise AITransientError("AI response contained no usable resume suggestions")
+    if "suggested_bullets" in raw and not isinstance(raw.get("suggested_bullets"), list):
+        raise AITransientError("AI response has an invalid suggested_bullets field")
+    if "keywords_to_add" in raw and not isinstance(raw.get("keywords_to_add"), list):
+        raise AITransientError("AI response has an invalid keywords_to_add field")
 
 
 def extract_text_from_pdf(data: bytes) -> str:
@@ -34,6 +51,150 @@ def extract_text_from_pdf(data: bytes) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def extract_text_from_docx(data: bytes) -> str:
+    """Extract plain text from a DOCX (OOXML) file using stdlib only."""
+    if not data:
+        return ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            with zf.open("word/document.xml") as f:
+                xml = f.read()
+    except Exception as e:
+        raise ValueError(f"Invalid DOCX: {type(e).__name__}") from e
+    try:
+        root = ET.fromstring(xml)
+    except Exception as e:
+        raise ValueError(f"Invalid DOCX XML: {type(e).__name__}") from e
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    parts: list[str] = []
+    for para in root.findall(".//w:p", ns):
+        texts = [t.text for t in para.findall(".//w:t", ns) if t.text]
+        line = "".join(texts).strip()
+        if line:
+            parts.append(line)
+    # Fallback: any text nodes
+    if not parts:
+        texts = [t.text.strip() for t in root.findall(".//w:t", ns) if t.text and t.text.strip()]
+        parts = texts
+    return "\n".join(parts).strip()
+
+SECTION_HINTS = {
+    "education": ["education", "academic", "university", "college", "degree"],
+    "skills": ["skills", "technical skills", "technologies", "stack"],
+    "projects": ["projects", "project experience"],
+    "experience": ["experience", "work experience", "employment", "internship"],
+    "certifications": ["certifications", "certificates", "licenses"],
+}
+
+EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
+PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
+URL_RE = re.compile(r"https?://[^\s)]+|(?:www\.)[^\s)]+|(?:github\.com/[^\s)]+)|(?:linkedin\.com/[^\s)]+)", re.I)
+
+
+def _lines(text: str) -> list[str]:
+    return [re.sub(r"\s+", " ", line).strip(" \t-?*") for line in (text or "").replace("\r", "\n").split("\n")]
+
+
+def _section_name(line: str) -> str | None:
+    low = line.lower().strip().rstrip(":")
+    for name, hints in SECTION_HINTS.items():
+        if low == name or low in hints or any(low.startswith(h + ":") for h in hints):
+            return name
+    return None
+
+
+def extract_structured_profile(text: str) -> ResumeStructured:
+    # Deterministic, no-AI extraction. Returns only evidence found in text.
+    raw_lines = _lines(text)
+    non_empty = [l for l in raw_lines if l]
+    warnings: list[str] = []
+    if not non_empty:
+        return ResumeStructured(warnings=["No text found to extract."])
+
+    name = ""
+    for line in non_empty[:5]:
+        if EMAIL_RE.search(line) or PHONE_RE.search(line):
+            continue
+        if len(line) <= 60 and 1 <= len(line.split()) <= 6 and not any(ch.isdigit() for ch in line):
+            name = line
+            break
+    if not name:
+        name = non_empty[0][:80]
+        warnings.append("Name was guessed from the first line; please verify.")
+
+    emails = EMAIL_RE.findall(text or "")
+    phones = [p.strip() for p in PHONE_RE.findall(text or "") if len(re.sub(r"\D", "", p)) >= 8]
+    links = []
+    seen_links = set()
+    for m in URL_RE.findall(text or ""):
+        link = m.rstrip(".,;")
+        key = link.lower()
+        if key not in seen_links:
+            seen_links.add(key)
+            links.append(link)
+
+    sections: dict[str, list[str]] = {k: [] for k in SECTION_HINTS}
+    current: str | None = None
+    for line in raw_lines:
+        if not line:
+            continue
+        sec = _section_name(line)
+        if sec:
+            current = sec
+            continue
+        if current:
+            sections[current].append(line)
+
+    # fallback skills extraction from a line containing commas
+    if not sections["skills"]:
+        for line in non_empty:
+            low = line.lower()
+            if low.startswith("skills") and ":" in line:
+                parts = line.split(":", 1)[1]
+                sections["skills"] = [p.strip() for p in re.split(r"[,|/?]", parts) if p.strip()]
+                break
+
+    # de-dup while preserving order
+    def uniq(items: list[str]) -> list[str]:
+        out = []
+        seen = set()
+        for it in items:
+            k = it.lower()
+            if k and k not in seen:
+                seen.add(k)
+                out.append(it[:300])
+        return out[:40]
+
+    if not sections["education"]:
+        warnings.append("No education section detected; please fill manually.")
+    if not sections["skills"]:
+        warnings.append("No skills section detected; please fill manually.")
+
+    return ResumeStructured(
+        name=name,
+        email=emails[0] if emails else "",
+        phone=phones[0] if phones else "",
+        location="",
+        education=uniq(sections["education"]),
+        skills=uniq(sections["skills"]),
+        projects=uniq(sections["projects"]),
+        experience=uniq(sections["experience"]),
+        certifications=uniq(sections["certifications"]),
+        links=uniq(links),
+        warnings=warnings,
+    )
+
+
+def compare_resume_texts(left: str, right: str) -> dict[str, list[str]]:
+    left_lines = [l for l in _lines(left) if l]
+    right_lines = [l for l in _lines(right) if l]
+    diff = list(unified_diff(left_lines, right_lines, lineterm=""))
+    added = [l[1:].strip() for l in diff if l.startswith("+") and not l.startswith("+++")]
+    removed = [l[1:].strip() for l in diff if l.startswith("-") and not l.startswith("---")]
+    return {"added_lines": added[:80], "removed_lines": removed[:80]}
+
+
+
 async def assist_resume(payload: ResumeAssistRequest) -> ResumeAssistResponse:
     user = f"""TARGET ROLE:
 {payload.target_role or '(not specified)'}
@@ -45,11 +206,25 @@ CANDIDATE RESUME:
 {payload.resume_text}
 
 Produce tailored, truthful resume assistance. If the resume lacks evidence for a requirement, suggest how to frame existing related experience or mark it as a gap/TODO; do not fabricate."""
-    raw, model_used = await chat_json(SYSTEM, user)
+    result = await chat_json_with_meta(
+        SYSTEM,
+        user,
+        task="resume_tailoring",
+        validator=_validate_payload,
+    )
+    raw = result.data
+    usage = result.tokens
     return ResumeAssistResponse(
         tailored_summary=str(raw.get("tailored_summary") or ""),
         suggested_bullets=[str(x) for x in (raw.get("suggested_bullets") or []) if str(x).strip()],
         keywords_to_add=[str(x) for x in (raw.get("keywords_to_add") or []) if str(x).strip()],
         formatting_tips=[str(x) for x in (raw.get("formatting_tips") or []) if str(x).strip()],
-        model_used=model_used,
+        model_used=result.model_used,
+        provider_used=result.provider,
+        usage=AIUsageSummary(
+            prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+            completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+            total_tokens=int(usage.get("total_tokens", 0) or 0),
+            estimated_cost_inr=float(usage.get("estimated_cost_inr", 0.0) or 0.0),
+        ),
     )

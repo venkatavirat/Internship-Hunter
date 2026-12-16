@@ -1,8 +1,9 @@
+import json
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models.db_models import Profile
+from ..models.db_models import Profile, ProfileExtra
 from ..models.schemas import ProfileIn, ProfileOut
 
 router = APIRouter()
@@ -18,17 +19,54 @@ def _get_or_create_profile(db: Session) -> Profile:
     return profile
 
 
+def _get_or_create_extra(db: Session, profile_id: int) -> ProfileExtra:
+    extra = db.query(ProfileExtra).filter(ProfileExtra.profile_id == profile_id).order_by(ProfileExtra.id.asc()).first()
+    if not extra:
+        extra = ProfileExtra(profile_id=profile_id)
+        db.add(extra)
+        db.commit()
+        db.refresh(extra)
+    return extra
+
+
+def _combined(profile: Profile, extra: ProfileExtra) -> dict:
+    return {
+        "id": profile.id,
+        "name": profile.name or "",
+        "email": profile.email or "",
+        "location": profile.location or "",
+        "education": profile.education or "",
+        "skills": profile.skills or "",
+        "interests": profile.interests or "",
+        "resume_text": profile.resume_text or "",
+        "phone": extra.phone or "",
+        "links": extra.links or "",
+        "projects": extra.projects or "",
+        "experience": extra.experience or "",
+        "certifications": extra.certifications or "",
+        "updated_at": profile.updated_at,
+    }
+
+
 @router.get("/profile", response_model=ProfileOut)
-def get_profile(db: Session = Depends(get_db)) -> Profile:
-    return _get_or_create_profile(db)
+def get_profile(db: Session = Depends(get_db)) -> ProfileOut:
+    profile = _get_or_create_profile(db)
+    extra = _get_or_create_extra(db, profile.id)
+    return ProfileOut(**_combined(profile, extra))
 
 
 @router.put("/profile", response_model=ProfileOut)
-def update_profile(payload: ProfileIn, db: Session = Depends(get_db)) -> Profile:
+def update_profile(payload: ProfileIn, db: Session = Depends(get_db)) -> ProfileOut:
     profile = _get_or_create_profile(db)
-    for field, value in payload.model_dump().items():
-        setattr(profile, field, value)
+    extra = _get_or_create_extra(db, profile.id)
+    data = payload.model_dump()
+    for field in ("name", "email", "location", "education", "skills", "interests", "resume_text"):
+        setattr(profile, field, data.get(field, ""))
+    for field in ("phone", "links", "projects", "experience", "certifications"):
+        setattr(extra, field, data.get(field, ""))
     db.add(profile)
+    db.add(extra)
     db.commit()
     db.refresh(profile)
-    return profile
+    db.refresh(extra)
+    return ProfileOut(**_combined(profile, extra))

@@ -20,7 +20,7 @@ export default function ProfilePanel({ state }) {
       <PanelHeader
         eyebrow="Profile"
         title="Your profile"
-        description="Save the details you want the workspace to reuse. AI tools prefill from this profile when their fields are empty."
+        description="Save the details you want the workspace to reuse. AI tools prefill from this profile when their fields are empty. Review any extracted resume data before saving."
       />
       <ErrorMsg error={profileErr} />
       <SuccessMsg message={profileMsg} />
@@ -35,68 +35,54 @@ export default function ProfilePanel({ state }) {
             <label htmlFor="profile-email">Email</label>
             <input id="profile-email" type="email" value={profile.email} onChange={(event) => update('email', event.target.value)} />
           </div>
-        </div>
-        <div className="grid-2">
           <div className="field">
-            <label htmlFor="profile-location">Location</label>
-            <input
-              id="profile-location"
-              type="text"
-              value={profile.location}
-              onChange={(event) => update('location', event.target.value)}
-              placeholder="City, country, or remote"
-            />
+            <label htmlFor="profile-phone">Phone</label>
+            <input id="profile-phone" type="text" value={profile.phone || ''} onChange={(event) => update('phone', event.target.value)} placeholder="+91..." />
+          </div>
+          <div className="field">
+            <label htmlFor="profile-location">Preferred location</label>
+            <input id="profile-location" type="text" value={profile.location} onChange={(event) => update('location', event.target.value)} placeholder="Remote / Pune / ..." />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label htmlFor="profile-links">Links (portfolio / LinkedIn / GitHub)</label>
+            <input id="profile-links" type="text" value={profile.links || ''} onChange={(event) => update('links', event.target.value)} placeholder="https://..." />
+          </div>
+          <div className="field">
+            <label htmlFor="profile-skills">Skills (comma or line separated)</label>
+            <textarea id="profile-skills" value={profile.skills} onChange={(event) => update('skills', event.target.value)} placeholder={'Python\nSQL\nReact'} />
+          </div>
+          <div className="field">
+            <label htmlFor="profile-interests">Interests / target roles</label>
+            <textarea id="profile-interests" value={profile.interests} onChange={(event) => update('interests', event.target.value)} placeholder="Backend internships, data roles..." />
           </div>
           <div className="field">
             <label htmlFor="profile-education">Education</label>
-            <input
-              id="profile-education"
-              type="text"
-              value={profile.education}
-              onChange={(event) => update('education', event.target.value)}
-              placeholder="Degree, school, year"
-            />
+            <textarea id="profile-education" value={profile.education} onChange={(event) => update('education', event.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="profile-certifications">Certifications</label>
+            <textarea id="profile-certifications" value={profile.certifications || ''} onChange={(event) => update('certifications', event.target.value)} />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label htmlFor="profile-projects">Projects</label>
+            <textarea id="profile-projects" value={profile.projects || ''} onChange={(event) => update('projects', event.target.value)} placeholder="One project per line: name - what you built - impact" />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label htmlFor="profile-experience">Experience</label>
+            <textarea id="profile-experience" value={profile.experience || ''} onChange={(event) => update('experience', event.target.value)} placeholder="Internships/jobs/volunteering with dates and outcomes" />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label htmlFor="profile-resume">Base resume text</label>
+            <textarea id="profile-resume" value={profile.resume_text} onChange={(event) => update('resume_text', event.target.value)} placeholder="Paste your resume text here..." />
+            <p className="note">This is used by the AI tools when you leave their resume fields empty.</p>
           </div>
         </div>
-        <div className="field">
-          <label htmlFor="profile-skills">Skills</label>
-          <input
-            id="profile-skills"
-            type="text"
-            value={profile.skills}
-            onChange={(event) => update('skills', event.target.value)}
-            placeholder="Python, JavaScript, SQL, React"
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="profile-interests">Interests / target roles</label>
-          <input
-            id="profile-interests"
-            type="text"
-            value={profile.interests}
-            onChange={(event) => update('interests', event.target.value)}
-            placeholder="Backend internships, data engineering, product"
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="profile-resume">Resume text</label>
-          <textarea
-            id="profile-resume"
-            className="textarea-tall"
-            value={profile.resume_text}
-            onChange={(event) => update('resume_text', event.target.value)}
-            placeholder="Paste your resume text here..."
-          />
-          <p className="hint caption-3">You can extract text from a PDF in the Resume Assist tab.</p>
-        </div>
-        <div className="form-actions">
-          <button className="btn btn-primary" type="submit" disabled={profileSaving}>
+
+        <div className="btn-row" style={{ marginTop: 14 }}>
+          <button className="btn" type="submit" disabled={profileSaving}>
+            <UserCircle size={18} aria-hidden="true" />
             {profileSaving ? 'Saving...' : 'Save profile'}
           </button>
-          <p className="caption-3 muted profile-storage">
-            <UserCircle size={16} aria-hidden="true" />
-            Stored by the configured backend database.
-          </p>
         </div>
       </form>
     </section>

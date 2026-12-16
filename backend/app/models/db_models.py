@@ -1,6 +1,6 @@
 ﻿from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -22,6 +22,38 @@ class Profile(Base):
     interests: Mapped[str] = mapped_column(Text, default="")
     resume_text: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ProfileExtra(Base):
+    """Extra structured candidate fields stored separately to avoid altering legacy profiles table."""
+    __tablename__ = "profile_extras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    profile_id: Mapped[int] = mapped_column(Integer, index=True, default=1)
+    phone: Mapped[str] = mapped_column(String(100), default="")
+    links: Mapped[str] = mapped_column(Text, default="")
+    projects: Mapped[str] = mapped_column(Text, default="")
+    experience: Mapped[str] = mapped_column(Text, default="")
+    certifications: Mapped[str] = mapped_column(Text, default="")
+    extracted_json: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ResumeVersion(Base):
+    __tablename__ = "resume_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    profile_id: Mapped[int] = mapped_column(Integer, index=True, default=1)
+    kind: Mapped[str] = mapped_column(String(50), default="uploaded")  # uploaded/master/tailored
+    label: Mapped[str] = mapped_column(String(300), default="")
+    source_filename: Mapped[str] = mapped_column(String(300), default="")
+    target_role: Mapped[str] = mapped_column(String(200), default="")
+    job_description: Mapped[str] = mapped_column(Text, default="")
+    resume_text: Mapped[str] = mapped_column(Text, default="")
+    structured_json: Mapped[str] = mapped_column(Text, default="")
+    tailored_summary: Mapped[str] = mapped_column(Text, default="")
+    suggested_bullets_json: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Application(Base):
@@ -49,19 +81,40 @@ class JobListing(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     dedupe_key: Mapped[str] = mapped_column(String(300), default="", index=True)
     external_id: Mapped[str] = mapped_column(String(200), default="")
-    source: Mapped[str] = mapped_column(String(100), default="")
+    source: Mapped[str] = mapped_column(String(100), default="", index=True)
     title: Mapped[str] = mapped_column(String(300), default="")
     company: Mapped[str] = mapped_column(String(300), default="")
     location: Mapped[str] = mapped_column(String(200), default="")
+    country: Mapped[str] = mapped_column(String(120), default="")
+    work_mode: Mapped[str] = mapped_column(String(40), default="")  # remote/hybrid/onsite/unknown
     url: Mapped[str] = mapped_column(Text, default="")
+    application_url: Mapped[str] = mapped_column(Text, default="")
     description: Mapped[str] = mapped_column(Text, default="")
     tags: Mapped[str] = mapped_column(Text, default="")
+    required_skills: Mapped[str] = mapped_column(Text, default="")
+    salary_text: Mapped[str] = mapped_column(String(300), default="")
     posted_at: Mapped[str] = mapped_column(String(100), default="")
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_expired: Mapped[bool] = mapped_column(Boolean, default=False)
     job_type: Mapped[str] = mapped_column(String(100), default="")
+    category: Mapped[str] = mapped_column(String(100), default="")
     status: Mapped[str] = mapped_column(String(50), default="discovered")  # discovered/eligible/ineligible/queued/applied/failed/manual_review
     match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     eligibility: Mapped[str] = mapped_column(String(50), default="")
     evaluation_json: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SavedSearch(Base):
+    __tablename__ = "saved_searches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    query: Mapped[str] = mapped_column(String(200), default="")
+    filters_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -108,3 +161,77 @@ class AutomationLog(Base):
     message: Mapped[str] = mapped_column(Text, default="")
     job_key: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AIUsageDaily(Base):
+    """Atomic per-day quota counters. provider='*'/model='*' is the global row."""
+
+    __tablename__ = "ai_usage_daily"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(50), primary_key=True)
+    model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    request_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    rate_limited_count: Mapped[int] = mapped_column(Integer, default=0)
+    fallback_count: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AIUsageEvent(Base):
+    """Redacted audit trail for provider attempts, fallbacks and cache hits."""
+
+    __tablename__ = "ai_usage_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    task: Mapped[str] = mapped_column(String(80), default="", index=True)
+    provider: Mapped[str] = mapped_column(String(50), default="", index=True)
+    model: Mapped[str] = mapped_column(String(200), default="")
+    outcome: Mapped[str] = mapped_column(String(30), default="failure", index=True)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AIProviderState(Base):
+    """Verification and circuit-breaker state. Keys alone never set verified=True."""
+
+    __tablename__ = "ai_provider_states"
+
+    provider: Mapped[str] = mapped_column(String(50), primary_key=True)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_model: Mapped[str] = mapped_column(String(200), default="")
+    last_success_task: Mapped[str] = mapped_column(String(80), default="")
+    last_latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    last_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    circuit_open_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rate_limited_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AICacheEntry(Base):
+    """Short-lived cache for deterministic, repeatable AI tasks."""
+
+    __tablename__ = "ai_cache_entries"
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    task: Mapped[str] = mapped_column(String(80), default="", index=True)
+    provider: Mapped[str] = mapped_column(String(50), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    payload_json: Mapped[str] = mapped_column(Text, default="")
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
