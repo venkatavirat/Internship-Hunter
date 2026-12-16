@@ -14,6 +14,7 @@ from ..models.schemas import (
     ResumeAssistRequest,
     ResumeAssistResponse,
     ResumeCompareResponse,
+    ResumeDownloadRequest,
     ResumeExtractResponse,
     ResumeStructured,
     ResumeVersionCreate,
@@ -28,10 +29,12 @@ from ..services.resume_service import (
     extract_structured_profile,
     extract_text_from_docx,
     extract_text_from_pdf,
+    prioritize_verified_profile_sections,
 )
 from ..services.automation_service import get_or_create_profile
 
 router = APIRouter()
+MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
 def _require_access(
@@ -69,7 +72,7 @@ def _version_to_out(v: ResumeVersion) -> ResumeVersionOut:
         profile_id=v.profile_id,
         kind=v.kind,
         label=v.label,
-        source_filename=v.source_filename,
+        source_filename=v.source_filename or "",
         target_role=v.target_role,
         job_description=v.job_description,
         resume_text=v.resume_text,
@@ -91,10 +94,10 @@ async def resume_assist(payload: ResumeAssistRequest) -> ResumeAssistResponse:
 @router.post("/resume/extract", response_model=ResumeExtractResponse)
 async def resume_extract(file: UploadFile = File(...)) -> ResumeExtractResponse:
     filename = (file.filename or "").lower()
-    data = await file.read()
+    data = await file.read(MAX_RESUME_UPLOAD_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
-    if len(data) > 5 * 1024 * 1024:
+    if len(data) > MAX_RESUME_UPLOAD_BYTES:
         raise HTTPException(status_code=400, detail="File too large (max 5MB)")
 
     if filename.endswith(".pdf") or file.content_type == "application/pdf":
@@ -199,41 +202,54 @@ def _profile_for_download(db: Session) -> tuple[Profile, ProfileExtra]:
     return profile, extra
 
 
+def _verified_resume_sections(profile: Profile, extra: ProfileExtra, payload: ResumeDownloadRequest) -> list[tuple[str, str]]:
+    source_sections = [
+        ("Candidate-provided Resume Text", profile.resume_text or ""),
+        ("Experience", extra.experience or ""),
+        ("Projects", extra.projects or ""),
+        ("Skills", profile.skills or ""),
+        ("Education", profile.education or ""),
+        ("Certifications", extra.certifications or ""),
+        ("Links", extra.links or ""),
+    ]
+    if not any(content.strip() for _, content in source_sections) and not any(
+        (profile.name, profile.email, profile.location, extra.phone)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Save candidate details in your profile before downloading a resume.",
+        )
+    return prioritize_verified_profile_sections(
+        source_sections,
+        f"{payload.target_role}\n{payload.job_description}",
+    )
+
+
 @router.post('/resume/tailored-pdf', dependencies=[Depends(_require_access)])
-async def resume_tailored_pdf(payload: ResumeAssistRequest, db: Session = Depends(get_db)):
-    try:
-        result = await assist_resume(payload)
-    except AIServiceError as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
+def resume_tailored_pdf(payload: ResumeDownloadRequest, db: Session = Depends(get_db)):
     profile, _extra = _profile_for_download(db)
+    sections = _verified_resume_sections(profile, _extra, payload)
     pdf = build_resume_pdf(
         name=profile.name or 'Candidate',
         email=profile.email,
+        phone=_extra.phone,
         location=profile.location,
-        education=profile.education,
-        skills=profile.skills,
-        summary=result.tailored_summary,
-        bullets=result.suggested_bullets,
+        sections=sections,
         target_role=payload.target_role,
     )
-    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': 'attachment; filename="tailored_resume.pdf"'})
+    return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': 'attachment; filename="profile_resume.pdf"'})
 
 
 @router.post('/resume/tailored-docx', dependencies=[Depends(_require_access)])
-async def resume_tailored_docx(payload: ResumeAssistRequest, db: Session = Depends(get_db)):
-    try:
-        result = await assist_resume(payload)
-    except AIServiceError as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
+def resume_tailored_docx(payload: ResumeDownloadRequest, db: Session = Depends(get_db)):
     profile, _extra = _profile_for_download(db)
+    sections = _verified_resume_sections(profile, _extra, payload)
     docx = build_resume_docx(
         name=profile.name or 'Candidate',
         email=profile.email,
+        phone=_extra.phone,
         location=profile.location,
-        education=profile.education,
-        skills=profile.skills,
-        summary=result.tailored_summary,
-        bullets=result.suggested_bullets,
+        sections=sections,
         target_role=payload.target_role,
     )
-    return Response(content=docx, media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document', headers={'Content-Disposition': 'attachment; filename="tailored_resume.docx"'})
+    return Response(content=docx, media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document', headers={'Content-Disposition': 'attachment; filename="profile_resume.docx"'})

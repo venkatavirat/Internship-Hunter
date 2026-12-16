@@ -153,7 +153,7 @@ export const api = {
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = 'tailored_resume.pdf'; a.click();
+      a.href = url; a.download = 'profile_resume.pdf'; a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
       if (err instanceof AuthRequiredError) throw err;
@@ -180,7 +180,7 @@ export const api = {
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = url; a.download = 'tailored_resume.docx'; a.click();
+      a.href = url; a.download = 'profile_resume.docx'; a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
       if (err instanceof AuthRequiredError) throw err;

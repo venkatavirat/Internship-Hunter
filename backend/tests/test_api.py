@@ -996,6 +996,157 @@ def test_resume_extract_docx_minimal():
     assert any("Python" in s for s in data["structured"]["skills"])
 
 
+def test_resume_extract_pdf_from_generated_candidate_file():
+    from app.services.pdf_service import build_resume_pdf
+
+    pdf = build_resume_pdf(
+        name="Jamie Example",
+        email="jamie@example.test",
+        phone="",
+        location="Remote",
+        sections=[("Skills", "Python, SQL"), ("Projects", "Built a Python API")],
+    )
+    response = client.post(
+        "/api/resume/extract",
+        files={"file": ("resume.pdf", pdf, "application/pdf")},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["filename"] == "resume.pdf"
+    assert "Jamie Example" in data["text"]
+    assert "Python" in data["text"]
+    assert data["structured"]["email"] == "jamie@example.test"
+
+
+def test_resume_extract_rejects_oversized_upload():
+    from app.routers.resume import MAX_RESUME_UPLOAD_BYTES
+
+    response = client.post(
+        "/api/resume/extract",
+        files={"file": ("resume.txt", b"x" * (MAX_RESUME_UPLOAD_BYTES + 1), "text/plain")},
+    )
+    assert response.status_code == 400
+    assert "5MB" in response.json()["detail"]
+
+
+def test_docx_extraction_rejects_oversized_xml_before_expansion():
+    import io
+    import zipfile
+
+    from app.services.resume_service import MAX_DOCX_XML_BYTES, extract_text_from_docx
+
+    docx = io.BytesIO()
+    with zipfile.ZipFile(docx, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", b"x" * (MAX_DOCX_XML_BYTES + 1))
+
+    try:
+        extract_text_from_docx(docx.getvalue())
+    except ValueError as error:
+        assert "too large" in str(error)
+    else:
+        raise AssertionError("Oversized DOCX XML must be rejected.")
+
+
+def test_resume_section_relevance_only_reorders_saved_content():
+    from app.services.resume_service import prioritize_verified_profile_sections
+
+    sections = [
+        ("Education", "Computer science degree"),
+        ("Skills", "Python and SQL"),
+        ("Projects", "Built a FastAPI service"),
+    ]
+    result = prioritize_verified_profile_sections(sections, "Python FastAPI backend intern")
+
+    assert result == [
+        ("Skills", "Python and SQL"),
+        ("Projects", "Built a FastAPI service"),
+        ("Education", "Computer science degree"),
+    ]
+
+
+def test_profile_resume_downloads_are_provider_independent_and_source_only(monkeypatch):
+    profile = {
+        "name": "Verified Candidate",
+        "email": "verified@example.test",
+        "phone": "+1 555 0100",
+        "location": "Remote",
+        "education": "BSc Computer Science",
+        "skills": "Python, SQL",
+        "resume_text": "Built an API for a course project using Python.",
+        "projects": "FastAPI inventory API built for a class project.",
+        "experience": "Software intern supporting documented REST APIs.",
+        "certifications": "Python fundamentals certificate.",
+        "links": "https://example.test/portfolio",
+    }
+    saved = client.put("/api/profile", json=profile)
+    assert saved.status_code == 200
+
+    async def unexpected_ai_call(*args, **kwargs):
+        raise AssertionError("Profile-based document downloads must not call AI.")
+
+    monkeypatch.setattr("app.routers.resume.assist_resume", unexpected_ai_call)
+    payload = {
+        "target_role": "Backend Intern",
+        "job_description": "Python API and SQL experience preferred.",
+    }
+    pdf_response = client.post("/api/resume/tailored-pdf", json=payload)
+    assert pdf_response.status_code == 200
+    assert pdf_response.headers["content-type"] == "application/pdf"
+    assert pdf_response.content.startswith(b"%PDF-")
+    from app.services.resume_service import extract_text_from_pdf
+    pdf_text = extract_text_from_pdf(pdf_response.content)
+    assert "Verified Candidate" in pdf_text
+    assert "FastAPI inventory API built for a class project." in pdf_text
+    assert "Fabricated" not in pdf_text
+
+    docx_response = client.post("/api/resume/tailored-docx", json=payload)
+    assert docx_response.status_code == 200
+    assert docx_response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    with zipfile.ZipFile(io.BytesIO(docx_response.content)) as archive:
+        document = ElementTree.fromstring(archive.read("word/document.xml"))
+    docx_text = " ".join(node.text or "" for node in document.iter() if node.tag.endswith("}t"))
+    assert "Verified Candidate" in docx_text
+    assert "Python fundamentals certificate." in docx_text
+    assert "Fabricated" not in docx_text
+
+
+def test_profile_resume_downloads_require_saved_candidate_data():
+    response = client.put("/api/profile", json={})
+    assert response.status_code == 200
+
+    for path in ("/api/resume/tailored-pdf", "/api/resume/tailored-docx"):
+        response = client.post(path, json={})
+        assert response.status_code == 400
+        assert "Save candidate details" in response.json()["detail"]
+
+    response = client.put("/api/profile", json={"name": "Name Only Candidate"})
+    assert response.status_code == 200
+    pdf_response = client.post("/api/resume/tailored-pdf", json={})
+    assert pdf_response.status_code == 200
+    from app.services.resume_service import extract_text_from_pdf
+    assert "Name Only Candidate" in extract_text_from_pdf(pdf_response.content)
+    assert "No saved profile details were available" not in extract_text_from_pdf(pdf_response.content)
+
+    docx_response = client.post("/api/resume/tailored-docx", json={})
+    assert docx_response.status_code == 200
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    with zipfile.ZipFile(io.BytesIO(docx_response.content)) as archive:
+        document = ElementTree.fromstring(archive.read("word/document.xml"))
+    assert "Name Only Candidate" in " ".join(
+        node.text or "" for node in document.iter() if node.tag.endswith("}t")
+    )
+
+
 def test_resume_version_create_list_compare():
     v1 = {
         "kind": "uploaded",
@@ -1009,6 +1160,7 @@ def test_resume_version_create_list_compare():
     d1 = r1.json()
     assert d1["id"] > 0
     assert d1["kind"] == "uploaded"
+    assert d1["source_filename"] == "resume.txt"
 
     v2 = {
         "kind": "tailored",
@@ -1027,6 +1179,7 @@ def test_resume_version_create_list_compare():
     assert ls.status_code == 200
     ids = [x["id"] for x in ls.json()]
     assert d1["id"] in ids and d2["id"] in ids
+    assert next(item for item in ls.json() if item["id"] == d1["id"])["source_filename"] == "resume.txt"
 
     cmp = client.get(f"/api/resume/versions/compare?left_id={d1['id']}&right_id={d2['id']}")
     assert cmp.status_code == 200

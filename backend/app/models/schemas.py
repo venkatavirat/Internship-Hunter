@@ -207,6 +207,11 @@ class ResumeAssistRequest(BaseModel):
     target_role: str = Field(default="", max_length=200)
 
 
+class ResumeDownloadRequest(BaseModel):
+    job_description: str = Field(default="", max_length=30000)
+    target_role: str = Field(default="", max_length=200)
+
+
 class ResumeAssistResponse(BaseModel):
     tailored_summary: str = ""
     suggested_bullets: list[str] = Field(default_factory=list)

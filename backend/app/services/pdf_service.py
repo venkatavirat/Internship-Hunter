@@ -1,6 +1,6 @@
 from io import BytesIO
 
-from fpdf import FPDF
+from fpdf import FPDF, XPos, YPos
 
 
 def _safe(text: str) -> str:
@@ -37,49 +37,50 @@ def _wrap_words(text: str, max_chars: int = 110) -> list[str]:
 
 def _write_lines(pdf: FPDF, text: str, height: float = 5) -> None:
     for line in _wrap_words(_safe(text)):
-        pdf.cell(0, height, line, ln=True)
+        pdf.cell(0, height, line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
 
-def build_resume_pdf(*, name: str, email: str, location: str, education: str, skills: str, summary: str, bullets: list[str], target_role: str = "") -> bytes:
+def _write_text(pdf: FPDF, text: str, height: float = 5) -> None:
+    for line in (text or "").splitlines():
+        if line.strip():
+            _write_lines(pdf, line, height)
+
+
+def build_resume_pdf(
+    *,
+    name: str,
+    email: str,
+    phone: str,
+    location: str,
+    sections: list[tuple[str, str]],
+    target_role: str = "",
+) -> bytes:
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 10, _safe(name) or "Candidate", ln=True)
+    pdf.cell(0, 10, _safe(name) or "Candidate", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "", 10)
-    contact = " | ".join([p for p in [_safe(email), _safe(location), _safe(target_role)] if p])
+    contact = " | ".join([p for p in [_safe(email), _safe(phone), _safe(location)] if p])
     if contact:
         _write_lines(pdf, contact, 6)
+    if _safe(target_role):
+        _write_lines(pdf, f"Target role: {_safe(target_role)}", 6)
     pdf.ln(2)
 
     def section(title: str) -> None:
         pdf.set_font("Helvetica", "B", 12)
-        pdf.cell(0, 8, title, ln=True)
+        pdf.cell(0, 8, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.set_font("Helvetica", "", 10)
 
-    if _safe(summary):
-        section("Professional Summary")
-        _write_lines(pdf, summary)
-        pdf.ln(1)
-    if _safe(skills):
-        section("Skills")
-        _write_lines(pdf, skills)
-        pdf.ln(1)
-    if _safe(education):
-        section("Education")
-        _write_lines(pdf, education)
-        pdf.ln(1)
-    if bullets:
-        section("Relevant Experience / Highlights")
-        for b in bullets[:12]:
-            b = _safe(str(b))
-            if not b:
-                continue
-            _write_lines(pdf, f"- {b}")
-        pdf.ln(1)
+    for title, content in sections:
+        if content.strip():
+            section(title)
+            _write_text(pdf, content)
+            pdf.ln(1)
 
     pdf.set_font("Helvetica", "I", 8)
-    pdf.cell(0, 4, "Generated with truthful, candidate-provided information. Review before submitting.", ln=True)
+    pdf.cell(0, 4, "Generated only from saved profile information. Review before using.", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     out = BytesIO()
     pdf.output(out)
     return out.getvalue()

@@ -29,13 +29,13 @@ export function InfoMsg({ children }) {
   )
 }
 
-export function EmptyState({ title, children, icon = Article }) {
+export function EmptyState({ title, children, text, icon = Article }) {
   const Icon = icon
   return (
     <div className="empty-state">
       <span className="empty-icon" aria-hidden="true"><Icon size={28} /></span>
       <p className="title-3">{title}</p>
-      {children && <p className="body-6">{children}</p>}
+      {(children || text) && <p className="body-6">{children || text}</p>}
     </div>
   )
 }

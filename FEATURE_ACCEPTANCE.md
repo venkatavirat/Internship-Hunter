@@ -6,27 +6,28 @@ Acceptance is based on recorded evidence. Local mock-based checks do not prove l
 
 | Feature | Status | Notes |
 |---|---|---|
-| 1. Resume and candidate profile system | **NOT ACCEPTED** | Core flows exist, but real PDF/browser upload and tailored download verification are incomplete; tailoring is not fully grounded in verified structured profile fields. |
-| 2. Job discovery and management | **LOCALLY VERIFIED** | Existing API/UI and prior local E2E evidence are documented below. Live source availability and live PostgreSQL migration remain unverified. |
+| 1. Resume and candidate profile system | **COMPLETE / ACCEPTED (LOCAL)** | Valid PDF/DOCX browser upload, profile edits/reload, history comparison, and profile-only PDF/DOCX downloads verified locally. |
+| 2. Job discovery and management | **LOCALLY VERIFIED** | Browser regression checks pass; live Remotive/Arbeitnow smoke fetch passed. Full live-source coverage and PostgreSQL migration remain unverified. |
 | 3. AI job matching and scoring | **COMPLETE / ACCEPTED** | Pushed to `origin/main` as `557bedff8725d2cc8d78252492ea4738fb56a127`; remote head verified. |
 | 4. Application tracking | **COMPLETE / ACCEPTED** | Tracker create/view/edit, URL duplicate handling, persistence, timestamps, and Feature 3 score synchronization passed local backend and mocked-browser checks. |
 | 5. Automation & scheduling | **COMPLETE / ACCEPTED (LOCAL)** | Safe discovery/evaluation, human-review queue, guarded scheduling, and stop/pause behavior passed backend and mocked-browser checks. Hosted scheduled execution remains unverified. |
+| 6. Final integration, reliability & production readiness | **COMPLETE / ACCEPTED (LOCAL)** | User-approved integration scope completed and full local regression suites passed. Production, live providers, and live PostgreSQL migration remain unverified. |
 
 ## Feature 1 — Resume and candidate profile system
 
-**Status: NOT ACCEPTED.** The backend and frontend include profile extras, resume extraction, review/apply, version history/comparison, and tailored PDF/DOCX paths. Local API tests cover TXT/DOCX extraction and profile/version persistence. The following acceptance gaps remain:
+**Status: COMPLETE / ACCEPTED (LOCAL).** The browser-to-local-API integration test uploaded generated, valid PDF and DOCX resume fixtures; displayed extracted fields; applied fields to the profile; saved and reloaded the profile; saved and compared resume versions; and downloaded PDF and DOCX files. Backend tests verify extracted PDF text, stored source filenames, and download document content.
 
-- Real PDF extraction and browser upload/download flows have not been independently verified in this pass.
-- Tailoring is not yet demonstrated to be grounded only in user-verified structured profile data.
-- Scanned-document OCR is not implemented.
+- Resume downloads are generated without AI from saved profile fields only. The target role/job description may reorder existing sections but cannot add claims. Backend tests make an AI call fail if invoked and assert that generated documents contain saved candidate content, not fabricated claims.
+- Empty profiles return a visible error instead of an empty success-shaped download. Uploads are capped at 5 MB; DOCX XML expansion is capped before parsing.
+- The browser test uses generated test documents, not an actual user's resume. Scanned/image-only PDF OCR is not implemented. AI resume suggestions remain optional and were not live-tested in this acceptance run.
 
-Do not represent Feature 1 as accepted until these gaps are resolved or explicitly waived.
+Acceptance is local; it does not certify external parsing services or production deployment.
 
 ## Feature 2 — Job discovery and management
 
-**Status: LOCALLY VERIFIED.** The app has normalized Remotive, Arbeitnow, and best-effort Jobicy listings, persistence/deduplication/expiry, filtering, sorting, pagination, details, saved searches, and tracker handoff. Prior local E2E evidence records 39 passing checks with deterministic mocked source responses. This task's browser regressions also exercised Discover filtering, pagination, saved searches, details, and tracker handoff using mocked API responses.
+**Status: LOCALLY VERIFIED.** The app has normalized Remotive, Arbeitnow, and best-effort Jobicy listings, persistence/deduplication/expiry, filtering, sorting, pagination, details, saved searches, and tracker handoff. Prior local E2E evidence records 39 passing checks with deterministic mocked source responses. This task's browser regressions also exercised Discover filtering, pagination, saved searches, details, and tracker handoff using mocked API responses. A low-volume live backend fetch normalized 50 results (8 Remotive, 42 Arbeitnow) with no warnings; Jobicy's public endpoint responded but returned no normalized results in the sample.
 
-Limitations: live upstream availability and live Supabase/PostgreSQL migration were not verified in this pass; mocked source results are not live-provider verification.
+Limitations: the live fetch is a point-in-time smoke check, not a guarantee of upstream availability or comprehensive Jobicy parsing; live PostgreSQL migration remains unverified. Mocked browser responses are not live-source verification.
 
 ## Feature 3 — AI job matching and scoring
 
@@ -74,7 +75,7 @@ This is the exact next feature named in the project roadmap. Existing tracker CR
 - Mock responses are not live-provider or production verification. Live PostgreSQL compatibility, live AI, and production behavior remain unverified. No real application was submitted.
 - No separate PRD defining status history or follow-up fields was found; those were not added.
 
-Feature 4 is **complete and accepted** based on these local tests. Feature 1 remains **not accepted**; Feature 2 remains **locally verified**; Feature 3 remains **complete / accepted**.
+Feature 4 is **complete and accepted** based on these local tests. Feature 1 is **complete / accepted locally**; Feature 2 remains **locally verified**; Feature 3 remains **complete / accepted**.
 
 ## Feature 5 — Automation & scheduling
 
@@ -94,4 +95,32 @@ Feature 4 is **complete and accepted** based on these local tests. Feature 1 rem
 - Frontend: `npm run -s lint` — **passed**; `npm run -s build` — **passed**.
 - Playwright: `npm run -s test:e2e -- --reporter=line` — **5 passed**. Mocked browser workflows cover settings edits, human-review queue counts, empty state, manual run, pause/resume, emergency stop, and Feature 1–4 regression flows. External providers and API responses are mocked; this does not prove live provider behavior.
 - Workflow YAML parsed locally and its schedule/dispatch triggers were verified. The GitHub Actions workflow has not completed a hosted run; repository secrets and a live `APP_URL` were not inspected or assumed.
-- Live scheduled execution, production behavior, live upstream availability, and live database migration remain unverified. No paid provider path was added; no real application was submitted.
+- Live scheduled execution, production behavior, sustained upstream availability, and live database migration remain unverified. No paid provider path was added; no real application was submitted.
+
+## Feature 6 — Final integration, reliability & production readiness
+
+The repository contained no authoritative Feature 6 PRD/roadmap entry or additional numbered feature specification. This scope was supplied and approved by the user: integrate and stabilize Features 1–5, close verifiable acceptance gaps, preserve strict ₹0 AI behavior, run full regressions, and document production limitations. No Feature 7 work was started.
+
+### Completed and verified locally
+
+- Resume PDF/DOCX downloads render only saved profile information; AI suggestions cannot enter downloaded documents. Job context can only reorder saved sections.
+- Resume upload reads no more than 5 MB, and DOCX XML is size-limited before expansion/parsing.
+- Resume source filenames are persisted and displayed in version history. Resume upload/download/version actions expose busy, error, and empty states.
+- The browser integration test uses a temporary SQLite database and generated valid PDF/DOCX fixtures; it exercises browser uploads, extraction, profile apply/save/reload, version save/compare, and PDF/DOCX downloads. Mocked Playwright cases continue to cover Features 2–5.
+- The Playwright integration server explicitly disables provider credentials, and no test made a live AI request. Matching fallback and the free-only provider restrictions remain covered by backend tests.
+
+### Consolidated verification for this acceptance run
+
+- Backend: `python -m pytest -q` — **60 passed**.
+- Python compilation: `python -m compileall -q app tests e2e_server.py` — **passed**.
+- Frontend: `npm run lint` — **passed**.
+- Frontend: `npm run build` — **passed**.
+- Playwright: `npm run test:e2e -- --workers=1 --reporter=line` — **6 passed**. Five browser workflows use deterministic API mocks; one uses the local FastAPI app and temporary SQLite database for actual resume/profile/history/download endpoints.
+- No live AI provider, production database, hosted GitHub Actions run, or production deployment was exercised. A low-volume read-only live job fetch returned 50 normalized Remotive/Arbeitnow jobs with no warnings; Jobicy returned no normalized result in that sample.
+
+### Acceptance and limitations
+
+- Features 1, 3, 4, and 5 are accepted based on local evidence; Feature 2 is locally verified but remains short of full external/PostgreSQL verification. Feature 6 is locally accepted as the user-approved integration/reliability scope.
+- AI paths are implemented but no provider was live-tested in this run. Historical repository notes record Gemini success, failed NVIDIA credentials/models, and unverified LiteLLM; these are not current operational verification. See `PROJECT.md` for safe backend-only configuration guidance.
+- SQLite migration/legacy-schema tests and PostgreSQL URL/engine configuration tests run locally; a live PostgreSQL migration was not performed. Vercel/production protection and hosted scheduling were not tested.
+- No paid provider path, real application submission, deployment, CAPTCHA/OTP bypass, or authentication bypass was used.

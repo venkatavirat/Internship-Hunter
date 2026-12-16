@@ -113,13 +113,21 @@ export function useDashboardState(setTab) {
   const [resumeText, setResumeText] = useState('')
   const [resumeResult, setResumeResult] = useState(null)
   const [resumeLoading, setResumeLoading] = useState(false)
+  const [resumeUploadLoading, setResumeUploadLoading] = useState(false)
+  const [resumeDownloading, setResumeDownloading] = useState(false)
+  const [resumeDownloadFormat, setResumeDownloadFormat] = useState('')
   const [resumeErr, setResumeErr] = useState('')
   const [resumeMsg, setResumeMsg] = useState('')
+  const [resumeFilename, setResumeFilename] = useState('')
   const [resumeStructured, setResumeStructured] = useState(null)
   const [resumeVersions, setResumeVersions] = useState([])
+  const [resumeVersionsLoading, setResumeVersionsLoading] = useState(false)
+  const [resumeVersionsErr, setResumeVersionsErr] = useState('')
+  const [resumeVersionSaving, setResumeVersionSaving] = useState(false)
   const [resumeCompareLeft, setResumeCompareLeft] = useState('')
   const [resumeCompareRight, setResumeCompareRight] = useState('')
   const [resumeCompare, setResumeCompare] = useState(null)
+  const [resumeCompareLoading, setResumeCompareLoading] = useState(false)
 
   const [apps, setApps] = useState([])
   const [appsLoading, setAppsLoading] = useState(false)
@@ -581,29 +589,37 @@ export function useDashboardState(setTab) {
   }
 
   const loadResumeVersions = useCallback(async () => {
+    setResumeVersionsLoading(true)
+    setResumeVersionsErr('')
     try {
       const data = await api.listResumeVersions()
       setResumeVersions(Array.isArray(data) ? data : [])
-    } catch {
-      // non-fatal; versions panel shows empty
+    } catch (error) {
+      handleApiError(error, setResumeVersionsErr)
+    } finally {
+      setResumeVersionsLoading(false)
     }
-  }, [])
+  }, [handleApiError])
 
   async function onResumeUpload(event) {
     const file = event.target.files?.[0]
     if (!file) return
     setResumeErr('')
     setResumeMsg('')
+    setResumeFilename('')
     setResumeStructured(null)
+    setResumeUploadLoading(true)
     try {
       const data = await api.extractResume(file)
       setResumeText(data.text || '')
+      setResumeFilename(data.filename || file.name)
       setAnalyzeResume((previous) => previous || data.text || '')
       setResumeStructured(data.structured || null)
       setResumeMsg(`Extracted text from ${data.filename} (${data.characters} chars). Review extracted fields before applying/saving.`)
     } catch (error) {
       handleApiError(error, setResumeErr)
     } finally {
+      setResumeUploadLoading(false)
       event.target.value = ''
     }
   }
@@ -632,11 +648,12 @@ export function useDashboardState(setTab) {
   async function saveResumeVersion(kind = 'uploaded', label = '') {
     if (!resumeText.trim()) { setResumeErr('No resume text to save.'); return }
     setResumeErr(''); setResumeMsg('')
+    setResumeVersionSaving(true)
     try {
       const payload = {
         kind,
         label: label || (kind === 'tailored' ? `Tailored ${resumeTargetRole || 'resume'}` : `Uploaded resume`),
-        source_filename: '',
+        source_filename: resumeFilename,
         target_role: resumeTargetRole || '',
         job_description: resumeJd || '',
         resume_text: resumeText,
@@ -649,6 +666,8 @@ export function useDashboardState(setTab) {
       await loadResumeVersions()
     } catch (error) {
       handleApiError(error, setResumeErr)
+    } finally {
+      setResumeVersionSaving(false)
     }
   }
 
@@ -656,49 +675,52 @@ export function useDashboardState(setTab) {
     if (!resumeCompareLeft || !resumeCompareRight) { setResumeErr('Select two versions to compare.'); return }
     if (resumeCompareLeft === resumeCompareRight) { setResumeErr('Select two different versions.'); return }
     setResumeErr('')
+    setResumeCompareLoading(true)
     try {
       const data = await api.compareResumeVersions(resumeCompareLeft, resumeCompareRight)
       setResumeCompare(data)
     } catch (error) {
       handleApiError(error, setResumeErr)
+    } finally {
+      setResumeCompareLoading(false)
     }
   }
 
   async function onDownloadTailoredPdf() {
-    if (resumeJd.trim().length < 20 || resumeText.trim().length < 20) {
-      setResumeErr('Provide a job description and resume text of at least 20 characters each.')
-      return
-    }
     setResumeErr('')
     setResumeMsg('')
+    setResumeDownloading(true)
+    setResumeDownloadFormat('pdf')
     try {
       await api.downloadTailoredPdf({
         job_description: resumeJd,
-        resume_text: resumeText,
         target_role: resumeTargetRole,
       })
-      setResumeMsg('Tailored resume PDF downloaded. Review it before using.')
+      setResumeMsg('Profile-based resume PDF downloaded. It contains only saved profile information; review it before using.')
     } catch (error) {
       handleApiError(error, setResumeErr)
+    } finally {
+      setResumeDownloading(false)
+      setResumeDownloadFormat('')
     }
   }
 
   async function onDownloadTailoredDocx() {
-    if (resumeJd.trim().length < 20 || resumeText.trim().length < 20) {
-      setResumeErr('Provide a job description and resume text of at least 20 characters each.')
-      return
-    }
     setResumeErr('')
     setResumeMsg('')
+    setResumeDownloading(true)
+    setResumeDownloadFormat('docx')
     try {
       await api.downloadTailoredDocx({
         job_description: resumeJd,
-        resume_text: resumeText,
         target_role: resumeTargetRole,
       })
-      setResumeMsg('Tailored resume DOCX downloaded. Review it before using.')
+      setResumeMsg('Profile-based resume DOCX downloaded. It contains only saved profile information; review it before using.')
     } catch (error) {
       handleApiError(error, setResumeErr)
+    } finally {
+      setResumeDownloading(false)
+      setResumeDownloadFormat('')
     }
   }
 
@@ -824,9 +846,10 @@ export function useDashboardState(setTab) {
     jdText, setJdText, analyzeResume, setAnalyzeResume, analyzeSkills, setAnalyzeSkills, analyzeInterests, setAnalyzeInterests,
     analysis, analyzeLoading, analyzeErr, onAnalyze, saveAnalysisToTracker,
     resumeTargetRole, setResumeTargetRole, resumeJd, setResumeJd, resumeText, setResumeText,
-    resumeResult, resumeLoading, resumeErr, resumeMsg, onResumeAssist, onResumeUpload, onDownloadTailoredPdf, onDownloadTailoredDocx,
-    resumeStructured, applyExtractedToProfile, resumeVersions, loadResumeVersions, saveResumeVersion,
-    resumeCompareLeft, setResumeCompareLeft, resumeCompareRight, setResumeCompareRight, resumeCompare, compareSelectedVersions,
+    resumeResult, resumeLoading, resumeUploadLoading, resumeDownloading, resumeDownloadFormat, resumeErr, resumeMsg, onResumeAssist, onResumeUpload, onDownloadTailoredPdf, onDownloadTailoredDocx,
+    resumeFilename, resumeStructured, applyExtractedToProfile, resumeVersions, resumeVersionsLoading, resumeVersionsErr,
+    resumeVersionSaving, loadResumeVersions, saveResumeVersion,
+    resumeCompareLeft, setResumeCompareLeft, resumeCompareRight, setResumeCompareRight, resumeCompare, resumeCompareLoading, compareSelectedVersions,
     apps, setApps, appsLoading, appsErr, updatingAppId, loadApps, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
     automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationErr, automationMsg,
     loadAutomation, onSaveAutomationSettings, onRunAutomation, onPauseAutomation, onResumeAutomation, onStopAutomation,

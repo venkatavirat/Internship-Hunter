@@ -1,38 +1,45 @@
 import io
 import zipfile
-from datetime import datetime, timezone
 
 def _esc(text: str) -> str:
-    return (text or "").replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;").replace("'","&apos;")
+    clean = "".join(
+        char for char in (text or "")
+        if char in "\t\n\r"
+        or 0x20 <= ord(char) <= 0xD7FF
+        or 0xE000 <= ord(char) <= 0xFFFD
+        or 0x10000 <= ord(char) <= 0x10FFFF
+    )
+    return clean.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace('"',"&quot;").replace("'","&apos;")
 
 def _para(text: str, bold: bool = False, size: int = 22) -> str:
     t = _esc(text)
     rpr = f"<w:rPr><w:b/><w:sz w:val=\"{size}\"/></w:rPr>" if bold else f"<w:rPr><w:sz w:val=\"{size}\"/></w:rPr>"
     return f"<w:p><w:r>{rpr}<w:t xml:space=\"preserve\">{t}</w:t></w:r></w:p>"
 
-def build_resume_docx(*, name: str, email: str, location: str, education: str, skills: str, summary: str, bullets: list[str], target_role: str = "") -> bytes:
+def build_resume_docx(
+    *,
+    name: str,
+    email: str,
+    phone: str,
+    location: str,
+    sections: list[tuple[str, str]],
+    target_role: str = "",
+) -> bytes:
     body = []
     title = name or "Candidate"
     if target_role:
         title = f"{title} - {target_role}"
     body.append(_para(title, bold=True, size=32))
-    contact = " | ".join([p for p in [email, location] if p])
+    contact = " | ".join([p for p in [email, phone, location] if p])
     if contact:
         body.append(_para(contact, size=20))
-    if summary:
-        body.append(_para("Summary", bold=True, size=26))
-        body.append(_para(summary))
-    if bullets:
-        body.append(_para("Suggested Experience Bullets (review before use)", bold=True, size=26))
-        for b in bullets[:12]:
-            body.append(_para(f"- {b}"))
-    if skills:
-        body.append(_para("Skills", bold=True, size=26))
-        body.append(_para(skills))
-    if education:
-        body.append(_para("Education", bold=True, size=26))
-        body.append(_para(education))
-    body.append(_para("Generated as an AI-assisted draft. Verify all claims before use.", size=18))
+    for section, content in sections:
+        if content.strip():
+            body.append(_para(section, bold=True, size=26))
+            for line in content.splitlines():
+                if line.strip():
+                    body.append(_para(line))
+    body.append(_para("Generated only from saved profile information. Review before using.", size=18))
 
     document = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas"

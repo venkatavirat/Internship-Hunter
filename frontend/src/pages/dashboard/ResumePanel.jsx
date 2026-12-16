@@ -12,6 +12,9 @@ export default function ResumePanel({ state }) {
     setResumeText,
     resumeResult,
     resumeLoading,
+    resumeUploadLoading,
+    resumeDownloading,
+    resumeDownloadFormat,
     resumeErr,
     resumeMsg,
     onResumeAssist,
@@ -21,6 +24,9 @@ export default function ResumePanel({ state }) {
     resumeStructured,
     applyExtractedToProfile,
     resumeVersions,
+    resumeVersionsLoading,
+    resumeVersionsErr,
+    resumeVersionSaving,
     loadResumeVersions,
     saveResumeVersion,
     resumeCompareLeft,
@@ -28,6 +34,7 @@ export default function ResumePanel({ state }) {
     resumeCompareRight,
     setResumeCompareRight,
     resumeCompare,
+    resumeCompareLoading,
     compareSelectedVersions,
   } = state
 
@@ -70,9 +77,12 @@ export default function ResumePanel({ state }) {
               id="resume-file"
               type="file"
               accept=".pdf,.docx,.txt,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              disabled={resumeUploadLoading}
               onChange={onResumeUpload}
             />
-            <p className="note">Extraction is deterministic. Review before saving; scanned/image PDFs may need manual paste.</p>
+            <p className="note" role="status">
+              {resumeUploadLoading ? 'Extracting resume…' : 'Extraction is deterministic. Review before saving; scanned/image PDFs may need manual paste.'}
+            </p>
           </div>
           <div className="field">
             <label htmlFor="resume-text">Your resume text</label>
@@ -84,23 +94,24 @@ export default function ResumePanel({ state }) {
             />
           </div>
           <div className="btn-row">
-            <button className="btn" type="submit" disabled={resumeLoading}>
+            <button className="btn" type="submit" disabled={resumeLoading || resumeDownloading}>
               <FileText size={18} aria-hidden="true" />
               {resumeLoading ? 'Generating...' : 'Get suggestions'}
             </button>
-            <button className="btn btn-secondary" type="button" onClick={onDownloadTailoredPdf} disabled={resumeLoading}>
+            <button className="btn btn-secondary" type="button" onClick={onDownloadTailoredPdf} disabled={resumeLoading || resumeDownloading}>
               <DownloadSimple size={18} aria-hidden="true" />
-              Download PDF
+              {resumeDownloadFormat === 'pdf' ? 'Preparing PDF...' : 'Download profile PDF'}
             </button>
-            <button className="btn btn-secondary" type="button" onClick={onDownloadTailoredDocx} disabled={resumeLoading}>
+            <button className="btn btn-secondary" type="button" onClick={onDownloadTailoredDocx} disabled={resumeLoading || resumeDownloading}>
               <FileDoc size={18} aria-hidden="true" />
-              Download DOCX
+              {resumeDownloadFormat === 'docx' ? 'Preparing DOCX...' : 'Download profile DOCX'}
             </button>
-            <button className="btn btn-ghost" type="button" onClick={() => saveResumeVersion(resumeResult ? 'tailored' : 'uploaded')}>
+            <button className="btn btn-ghost" type="button" onClick={() => saveResumeVersion(resumeResult ? 'tailored' : 'uploaded')} disabled={resumeVersionSaving || !resumeText.trim()}>
               <FloppyDisk size={18} aria-hidden="true" />
-              Save version
+              {resumeVersionSaving ? 'Saving version...' : 'Save version'}
             </button>
           </div>
+          <p className="note">Profile downloads use saved profile information only. The job description can reorder sections, but AI output is never inserted into the files.</p>
         </form>
 
         <div>
@@ -173,30 +184,31 @@ export default function ResumePanel({ state }) {
       <div className="divider" />
       <h3>Resume versions</h3>
       <p className="muted small">Saved versions are stored locally in your app database. Compare to see what changed.</p>
+      <ErrorMsg error={resumeVersionsErr} />
       <div className="grid-3" style={{ marginTop: 10 }}>
         <div className="field">
           <label htmlFor="cmp-left">Left version</label>
           <select id="cmp-left" value={resumeCompareLeft} onChange={(e) => setResumeCompareLeft(e.target.value)}>
             <option value="">Select version</option>
-            {(resumeVersions || []).map((v) => <option key={v.id} value={v.id}>#{v.id} {v.kind} ? {v.label || v.target_role || 'resume'}</option>)}
+            {(resumeVersions || []).map((v) => <option key={v.id} value={v.id}>#{v.id} {v.kind} - {v.label || v.target_role || 'resume'}</option>)}
           </select>
         </div>
         <div className="field">
           <label htmlFor="cmp-right">Right version</label>
           <select id="cmp-right" value={resumeCompareRight} onChange={(e) => setResumeCompareRight(e.target.value)}>
             <option value="">Select version</option>
-            {(resumeVersions || []).map((v) => <option key={v.id} value={v.id}>#{v.id} {v.kind} ? {v.label || v.target_role || 'resume'}</option>)}
+            {(resumeVersions || []).map((v) => <option key={v.id} value={v.id}>#{v.id} {v.kind} - {v.label || v.target_role || 'resume'}</option>)}
           </select>
         </div>
         <div className="field" style={{ alignSelf: 'end' }}>
-          <button className="btn btn-secondary" type="button" onClick={compareSelectedVersions}><GitDiff size={18} aria-hidden="true" />Compare</button>
+          <button className="btn btn-secondary" type="button" onClick={compareSelectedVersions} disabled={resumeCompareLoading}><GitDiff size={18} aria-hidden="true" />{resumeCompareLoading ? 'Comparing...' : 'Compare'}</button>
         </div>
       </div>
 
       {resumeCompare && (
         <div className="result-card" style={{ marginTop: 12 }}>
           <h3>Comparison</h3>
-          <p className="small muted">{resumeCompare.left_label} ? {resumeCompare.right_label} {resumeCompare.summary_changed ? '(summary changed)' : '(summary unchanged)'}</p>
+          <p className="small muted">{resumeCompare.left_label} — {resumeCompare.right_label} {resumeCompare.summary_changed ? '(summary changed)' : '(summary unchanged)'}</p>
           <div className="grid-2">
             <div>
               <div className="k">Added lines</div>
@@ -210,13 +222,17 @@ export default function ResumePanel({ state }) {
         </div>
       )}
 
-      {(resumeVersions || []).length > 0 && (
+      {resumeVersionsLoading && <SkeletonList count={2} />}
+      {!resumeVersionsLoading && !resumeVersionsErr && resumeVersions.length === 0 && (
+        <EmptyState title="No resume versions saved" text="Upload or edit resume text, then save a version to keep a comparison history." />
+      )}
+      {!resumeVersionsLoading && !resumeVersionsErr && resumeVersions.length > 0 && (
         <div className="table-wrap" style={{ marginTop: 12 }}>
           <table className="table">
-            <thead><tr><th>ID</th><th>Kind</th><th>Label</th><th>Target role</th><th>Created</th></tr></thead>
+            <thead><tr><th>ID</th><th>Kind</th><th>Label</th><th>Source file</th><th>Target role</th><th>Created</th></tr></thead>
             <tbody>
               {resumeVersions.map((v) => (
-                <tr key={v.id}><td>#{v.id}</td><td>{v.kind}</td><td>{v.label || '?'}</td><td>{v.target_role || '?'}</td><td>{v.created_at ? new Date(v.created_at).toLocaleString() : '?'}</td></tr>
+                <tr key={v.id}><td>#{v.id}</td><td>{v.kind}</td><td>{v.label || '-'}</td><td>{v.source_filename || '-'}</td><td>{v.target_role || '-'}</td><td>{v.created_at ? new Date(v.created_at).toLocaleString() : '-'}</td></tr>
               ))}
             </tbody>
           </table>

@@ -57,8 +57,15 @@ def extract_text_from_docx(data: bytes) -> str:
         return ""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            with zf.open("word/document.xml") as f:
-                xml = f.read()
+            info = zf.getinfo("word/document.xml")
+            if info.file_size > MAX_DOCX_XML_BYTES:
+                raise ValueError("DOCX document content is too large")
+            with zf.open(info) as f:
+                xml = f.read(MAX_DOCX_XML_BYTES + 1)
+            if len(xml) > MAX_DOCX_XML_BYTES:
+                raise ValueError("DOCX document content is too large")
+    except ValueError:
+        raise
     except Exception as e:
         raise ValueError(f"Invalid DOCX: {type(e).__name__}") from e
     try:
@@ -89,6 +96,7 @@ SECTION_HINTS = {
 EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 PHONE_RE = re.compile(r"(?:\+?\d[\d\s().-]{7,}\d)")
 URL_RE = re.compile(r"https?://[^\s)]+|(?:www\.)[^\s)]+|(?:github\.com/[^\s)]+)|(?:linkedin\.com/[^\s)]+)", re.I)
+MAX_DOCX_XML_BYTES = 10 * 1024 * 1024
 
 
 def _lines(text: str) -> list[str]:
@@ -192,6 +200,31 @@ def compare_resume_texts(left: str, right: str) -> dict[str, list[str]]:
     added = [l[1:].strip() for l in diff if l.startswith("+") and not l.startswith("+++")]
     removed = [l[1:].strip() for l in diff if l.startswith("-") and not l.startswith("---")]
     return {"added_lines": added[:80], "removed_lines": removed[:80]}
+
+
+def prioritize_verified_profile_sections(
+    sections: list[tuple[str, str]],
+    target_text: str,
+) -> list[tuple[str, str]]:
+    """Reorder saved profile sections by keyword overlap without generating claims."""
+    stop_words = {
+        "and", "are", "for", "from", "has", "have", "into", "our", "the", "their",
+        "this", "that", "with", "you", "your", "will", "who", "what", "when",
+    }
+    terms = {
+        word for word in re.findall(r"[a-z0-9+#.]{2,}", (target_text or "").lower())
+        if word not in stop_words
+    }
+    indexed = [(index, title, content.strip()) for index, (title, content) in enumerate(sections) if content.strip()]
+    if not terms:
+        return [(title, content) for _, title, content in indexed]
+
+    def relevance(item: tuple[int, str, str]) -> tuple[int, int]:
+        index, _title, content = item
+        words = set(re.findall(r"[a-z0-9+#.]{2,}", content.lower()))
+        return (-len(words & terms), index)
+
+    return [(title, content) for _, title, content in sorted(indexed, key=relevance)]
 
 
 

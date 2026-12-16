@@ -2,13 +2,23 @@
 
 ## Current acceptance state
 
-- **Feature 1 — Resume and candidate profile:** not accepted. The core profile/resume flows exist, but real PDF/browser upload and tailored download verification remain incomplete, and tailoring has not been proven to use only verified structured profile fields.
-- **Feature 2 — Job discovery and management:** locally verified. Prior local E2E evidence covers mocked sources; live upstream availability and live PostgreSQL migration are not verified here.
+- **Feature 1 — Resume and candidate profile:** complete / accepted locally. Generated valid PDF/DOCX fixtures were uploaded in a browser against the local API; profile edit/save/reload, resume history comparison, and PDF/DOCX downloads passed. Downloads contain saved profile data only.
+- **Feature 2 — Job discovery and management:** locally verified. Mocked browser regressions pass; a live backend fetch normalized 8 Remotive and 42 Arbeitnow listings without warnings. PostgreSQL migration and comprehensive Jobicy behavior remain unverified.
 - **Feature 3 — AI job matching and scoring:** complete and accepted; commit `557bedff8725d2cc8d78252492ea4738fb56a127` is confirmed on `origin/main`.
 - **Feature 4 — Application tracking:** complete and accepted; detail/status/notes edits, duplicate-URL protection, persistence, timestamps, and match-score synchronization passed local tests.
 - **Feature 5 — Automation & scheduling:** complete and accepted based on local backend and mocked-browser verification. The hosted GitHub Actions schedule has not been run.
+- **Feature 6 — Final integration, reliability & production readiness:** complete / accepted locally within the user-approved scope. No production deployment or live provider/database verification was performed.
 
-Feature 1 remains not accepted because its documented gaps remain. The statuses for Features 2–5 above reflect only their recorded verification evidence.
+Feature 2 remains limited to local verification because a point-in-time source smoke check does not prove sustained availability, and PostgreSQL migration was not checked. The Feature 3–5 descriptions and counts below are historical feature-specific reports; the consolidated Feature 6 run is the current full-suite evidence.
+
+## Consolidated Feature 6 verification
+
+- Backend: `python -m pytest -q` — **60 passed**.
+- Python compilation: `python -m compileall -q app tests e2e_server.py` — **passed**.
+- Frontend: `npm run lint` — **passed**.
+- Frontend: `npm run build` — **passed**.
+- Playwright: `npm run test:e2e -- --workers=1 --reporter=line` — **6 passed**. Five workflows use deterministic API mocks for Features 2–5; one exercises real browser-to-local-FastAPI resume/profile/history/download endpoints with generated PDF/DOCX fixtures and temporary SQLite.
+- No live AI provider calls, live PostgreSQL migration, hosted Actions run, or production verification were performed. A low-volume read-only live job fetch returned 50 normalized Remotive/Arbeitnow listings; Jobicy produced no normalized result in that sample. No real application was submitted.
 
 ## Feature 3 review and verification
 
@@ -23,7 +33,7 @@ Verification run locally:
 - Frontend: `npm run -s build` — **passed**.
 - Playwright: `npm run test:e2e -- --reporter=line` — **3 passed**.
 
-The Playwright workflows use deterministic mocked API responses. They cover individual matching, refresh, batch matching, reload persistence, profile/job cache invalidation, incomplete candidate data and AI fallback, plus Feature 2 Discover filtering/pagination/saved searches/details/tracker and the Feature 1 TXT resume-extraction UI. These results do not prove live AI/provider, upstream-job-source, or production behavior.
+The historical Feature 3 Playwright workflows use deterministic mocked API responses. They cover individual matching, refresh, batch matching, reload persistence, profile/job cache invalidation, incomplete candidate data and AI fallback, plus Feature 2 Discover filtering/pagination/saved searches/details/tracker and TXT resume extraction. The current Feature 6 browser integration additionally covers actual local PDF/DOCX upload, profile persistence, resume history, and generated downloads. Neither run proves live AI/provider, upstream-job-source, or production behavior.
 
 ## Limitations and safeguards
 
@@ -72,3 +82,13 @@ Verification:
 - Workflow YAML parsed locally; scheduled and manual-dispatch triggers were present.
 
 Limitations: no GitHub Actions hosted run was verified, and repository secrets or a production `APP_URL` were not inspected. Live providers, production behavior, and live database migration remain unverified. No real application was submitted and no paid API path was added.
+
+## Feature 6 — Final integration, reliability & production readiness
+
+The repository had no authoritative Feature 6 roadmap/PRD entry and no later numbered feature specification. The user supplied and approved an integration/reliability scope across Features 1–5; no further feature was invented or started.
+
+Implementation included profile-only PDF/DOCX output that cannot incorporate AI claims, bounded PDF/DOCX upload parsing, visible resume upload/download/history states, and persisted source filenames in resume history. The integration test exercises the actual browser and local API, while test fixtures and a temporary SQLite database keep it isolated from user and production data.
+
+Strict ₹0 behavior remains in backend provider policy. Gemini remains the intended primary provider; OpenRouter routes require allowlisted `:free` models verified against the zero-priced catalog. No provider key was read or used and no live AI call was made. Historical provider outcomes are recorded in `PROJECT.md` as historical only.
+
+Production readiness is **not certified**: no deployment was performed; live provider credentials/availability, protected production routes, Vercel runtime, hosted scheduler, sustained public job-source availability, and live PostgreSQL migration were not checked. Local SQLite legacy migration and PostgreSQL URL/engine configuration tests passed as part of the backend suite.
