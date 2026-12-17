@@ -20,33 +20,33 @@ import { useReveal } from '../hooks/useReveal.js'
 const FEATURES = [
   {
     icon: MagnifyingGlass,
-    title: 'Search public job sources',
-    body: 'Discover internships from Remotive and Arbeitnow with one query, then open the original posting when you find a role worth reading.',
+    title: 'Search three public job sources',
+    body: 'Discover internships from Remotive, Arbeitnow, and Jobicy in one normalized feed—open to browse right away with no sign-in required.',
   },
   {
     icon: Target,
     title: 'Understand fit before applying',
-    body: 'See a suitability score, strengths, gaps, and recommended next steps for each job description you review.',
+    body: 'See a transparent match score breakdown, matched and missing skills, strengths, gaps, and a deterministic fallback when AI is unavailable.',
   },
   {
     icon: FileText,
-    title: 'Tailor honest resume language',
-    body: 'Get job specific summary ideas, bullet suggestions, and keywords that stay within the experience you actually have.',
+    title: 'Extract, preview, and tailor resumes',
+    body: 'Upload PDF, DOCX, or TXT resumes, edit extracted fields before saving, keep version history, and export profile-grounded PDF or DOCX files.',
   },
   {
     icon: ListChecks,
-    title: 'Keep an application trail',
-    body: 'Save roles, move them through status changes, and add notes in one tracker that stays ready for your next session.',
+    title: 'Manage your full pipeline',
+    body: 'Track roles from Interested through Applied, Assessment, Interview, and Offer with dates, notes, response-rate stats, and duplicate URL protection.',
   },
   {
     icon: UserCircle,
-    title: 'Reuse one saved profile',
-    body: 'Store your skills, interests, and resume text once, then let the workspace prefill the tools that need them.',
+    title: 'Automated discovery with human review',
+    body: 'Schedule discovery against your saved skills and location preferences, inspect why matches scored high, and explicitly approve roles into your tracker.',
   },
   {
     icon: LockKey,
-    title: 'Keep provider keys on the backend',
-    body: 'Set your Gemini key in server environment configuration. The browser never receives the key.',
+    title: 'Free-first AI and backend key isolation',
+    body: 'Provider keys stay on the server under strict zero-spend free-tier safeguards; the browser never receives API keys or secrets.',
   },
 ]
 
@@ -81,35 +81,35 @@ const BENEFITS = [
 const FAQS = [
   {
     question: 'Is Internship Hunter free to use?',
-    answer: 'The app has no built in billing or card collection. Job discovery uses free public endpoints. AI features require a Gemini API key configured in the backend.',
+    answer: 'Yes. The app has no billing or paid tiers. Job discovery queries free public feeds, deterministic Job Fit scoring works offline with zero cost, and optional AI calls use free-tier provider limits on the backend.',
   },
   {
-    question: 'Do I need an account?',
-    answer: 'Local runs do not require an account. A public deployment can enable optional Basic access, and you will see a sign in panel when it is enabled.',
+    question: 'Do I need an account to browse internships?',
+    answer: 'No. Public Job Discovery works without signing in. Sign in with an account—or use the local development demo account when enabled—to run Job Fit analysis and save your profile, resumes, applications, and automation rules.',
   },
   {
     question: 'Where is my profile and tracker data stored?',
-    answer: 'Local development uses SQLite in the project data folder. A hosted deployment should use an external Postgres database because serverless filesystems are not durable.',
+    answer: 'Local development uses SQLite in the project data folder, and hosted deployments support external PostgreSQL via DATABASE_URL. Personal workspace data is isolated per account.',
   },
   {
     question: 'Are AI match scores guaranteed?',
-    answer: 'No. Scores and suggestions are advisory. Read the original job posting and verify every claim before you apply.',
+    answer: 'No. Match scores, breakdowns, and recommendations are advisory estimates grounded in your saved profile and the job description. Always read the original posting before applying.',
   },
   {
-    question: 'Will the resume tool invent experience?',
-    answer: 'No. The assistant prompt forbids fabricated experience, credentials, and claims. You should still review every suggestion before using it.',
+    question: 'Will the resume tool invent experience or submit applications for me?',
+    answer: 'Never. Resume tailoring and PDF/DOCX exports stay grounded in your saved profile without fabricating credentials, and automation always stages discovered roles for explicit human review rather than auto-submitting.',
   },
   {
     question: 'Where do internship listings come from?',
-    answer: 'Listings come from the public Remotive and Arbeitnow job endpoints, with results normalized into a single list.',
+    answer: 'Listings are fetched and deduplicated from Remotive, Arbeitnow, and Jobicy public APIs, preserving links back to each original posting.',
   },
   {
-    question: 'Can the browser see my Gemini key?',
-    answer: 'No. The key is read from server environment configuration and used only by the backend when it calls the AI provider.',
+    question: 'What happens if an AI provider is unavailable or unconfigured?',
+    answer: 'Job Fit analysis and automation automatically fall back to rule-based deterministic matching and label the output as rule-based fallback so core workflows remain usable.',
   },
   {
-    question: 'Can this app be deployed on Vercel?',
-    answer: 'The repository includes a Vercel Services configuration for the Vite frontend and FastAPI backend. Production persistence needs an external Postgres URL.',
+    question: 'Can the browser see backend API keys?',
+    answer: 'No. Provider API keys and automation secrets are read exclusively on the backend and are never exposed to client code or status endpoints.',
   },
 ]
 
@@ -134,7 +134,7 @@ function PreviewWindow() {
               <span className="caption-3">Discover</span>
               <p className="title-2">Internships for you</p>
             </div>
-            <span className="preview-chip caption-3">2 sources</span>
+            <span className="preview-chip caption-3">3 sources</span>
           </div>
           <div className="preview-search" aria-hidden="true">
             <MagnifyingGlass size={18} />
@@ -197,10 +197,13 @@ export default function LandingPage() {
                 <Link className="btn btn-primary btn-lg" to="/app">
                   Open the workspace <ArrowRight size={20} aria-hidden="true" />
                 </Link>
+                <Link className="btn btn-secondary btn-lg" to="/app?tab=discover">
+                  Browse public jobs
+                </Link>
               </div>
               <p className="hero-proof caption-2">
                 <CheckCircle size={18} weight="fill" aria-hidden="true" />
-                Works with free public job sources and your own Gemini key.
+                Browse Remotive, Arbeitnow, and Jobicy publicly—sign in when ready to save and analyze.
               </p>
             </div>
             <div className="hero-visual" data-reveal>
@@ -215,8 +218,9 @@ export default function LandingPage() {
             <div className="source-list">
               <span className="source-item title-4"><GlobeShield /> Remotive</span>
               <span className="source-item title-4"><GlobeShield /> Arbeitnow</span>
-              <span className="source-item title-4"><Sparkle size={20} aria-hidden="true" /> Gemini API</span>
-              <span className="source-item title-4"><ShieldCheck size={20} aria-hidden="true" /> Optional access control</span>
+              <span className="source-item title-4"><GlobeShield /> Jobicy</span>
+              <span className="source-item title-4"><Sparkle size={20} aria-hidden="true" /> Free-tier AI + Rule Fallback</span>
+              <span className="source-item title-4"><ShieldCheck size={20} aria-hidden="true" /> Account-scoped sessions</span>
             </div>
           </div>
         </section>
@@ -304,7 +308,7 @@ export default function LandingPage() {
                   <MagnifyingGlass size={22} aria-hidden="true" />
                   <span className="caption-3">Discover</span>
                 </div>
-                <p className="title-3">Search once, read results from two sources</p>
+                <p className="title-3">Search once, read results from three sources</p>
                 <div className="mini-result"><span /><span /></div>
                 <div className="mini-result"><span /><span /></div>
                 <div className="mini-result"><span /><span /></div>
@@ -325,9 +329,9 @@ export default function LandingPage() {
                   <ListChecks size={22} aria-hidden="true" />
                   <span className="caption-3">Tracker</span>
                 </div>
-                <p className="title-3">Move each role from saved to applied</p>
+                <p className="title-3">Move each role from Interested to Offer</p>
                 <div className="mini-tracker">
-                  <span className="caption-3">Saved</span><span className="caption-3">Applied</span><span className="caption-3">Interview</span>
+                  <span className="caption-3">Interested</span><span className="caption-3">Applied</span><span className="caption-3">Interview</span>
                 </div>
               </article>
             </div>

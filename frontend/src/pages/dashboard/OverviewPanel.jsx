@@ -18,9 +18,10 @@ function profileCompleteness(profile) {
 
 export default function OverviewPanel({ state }) {
   const {
-    profile, apps, jobs, matchResults, aiStatus, setTab,
+    profile, apps, jobs, matchResults, aiStatus, automation, setTab,
     currentUser, authChecking, demoAvailable, authLoading, openAuthModal, onDemoLogin,
   } = state
+  const pendingReview = automation?.pending_review_count ?? 0
   const scoreCount = Object.values(matchResults || {}).filter((match) => match?.overall_score !== undefined).length
   const completeness = profileCompleteness(profile)
   const list = apps || []
@@ -93,6 +94,10 @@ export default function OverviewPanel({ state }) {
               <span><strong>Applications</strong><small>{activeApps ? `${activeApps} active record${activeApps === 1 ? '' : 's'} in your pipeline.` : 'Save a role to begin your tracker.'}</small></span>
               <button className="btn btn-secondary btn-sm" type="button" onClick={() => setTab('tracker')}>Open tracker</button>
             </li>
+            <li>
+              <span><strong>Automation queue</strong><small>{pendingReview > 0 ? `${pendingReview} matched opportunity waiting for review.` : 'Schedule discovery runs with human approval.'}</small></span>
+              <button className="btn btn-secondary btn-sm" type="button" onClick={() => setTab('automation')}>Review</button>
+            </li>
           </ul>
         </article>
 
@@ -106,6 +111,7 @@ export default function OverviewPanel({ state }) {
             <div className="readiness-row"><span>Matches viewed (≥70)</span><strong>{scoreCount} ({highMatches} strong)</strong></div>
             <div className="readiness-row"><span>Response rate</span><strong>{responseRate}</strong></div>
             <div className="readiness-row"><span>Active applications</span><strong>{activeApps}</strong></div>
+            <div className="readiness-row"><span>Pending review queue</span><strong>{pendingReview}</strong></div>
           </div>
           {recentApps.length > 0 && (
             <div className="overview-recent-list">

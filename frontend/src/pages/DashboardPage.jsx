@@ -1,6 +1,6 @@
-﻿import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { ArrowLeft, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, SignIn, SignOut, Target, UserCircle } from '@phosphor-icons/react'
+﻿import { useCallback, useEffect, useRef } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, SignIn, SignOut, SquaresFour, Target, UserCircle } from '@phosphor-icons/react'
 import AuthModal from '../components/AuthModal.jsx'
 import Brand from '../components/Brand.jsx'
 import { ErrorMsg } from '../components/Ui.jsx'
@@ -18,7 +18,7 @@ const NAV_GROUPS = [
   {
     label: 'Overview',
     items: [
-      { id: 'overview', label: 'Dashboard', icon: Target },
+      { id: 'overview', label: 'Dashboard', icon: SquaresFour },
     ],
   },
   {
@@ -45,9 +45,37 @@ const NAV_GROUPS = [
   },
 ]
 
+const VALID_TABS = new Set(NAV_GROUPS.flatMap((group) => group.items.map((item) => item.id)))
+
 export default function DashboardPage() {
-  const [tab, setTab] = useState('overview')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawTab = searchParams.get('tab') || 'overview'
+  const tab = VALID_TABS.has(rawTab) ? rawTab : 'overview'
+  const mainRef = useRef(null)
+
+  const setTab = useCallback((nextTab) => {
+    const resolved = VALID_TABS.has(nextTab) ? nextTab : 'overview'
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      if (resolved === 'overview') next.delete('tab')
+      else next.set('tab', resolved)
+      return next
+    }, { replace: false })
+  }, [setSearchParams])
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [tab])
+
   const state = useDashboardState(setTab)
+  const pendingReviewCount = state.automation?.pending_review_count ?? 0
+  const activeAppsCount = (state.apps || []).filter((a) => !['rejected', 'withdrawn', 'failed'].includes(a.status)).length
+
+  function navBadge(id) {
+    if (id === 'automation' && pendingReviewCount > 0) return pendingReviewCount
+    if (id === 'tracker' && activeAppsCount > 0) return activeAppsCount
+    return 0
+  }
 
   return (
     <>
@@ -69,9 +97,9 @@ export default function DashboardPage() {
               <span className="pill pill-quiet">Free-first</span>
               {state.currentUser ? (
                 <>
-                  <span className="pill" title={state.currentUser.email}>
+                  <span className="pill topbar-user-pill" title={state.currentUser.email}>
                     <UserCircle size={14} aria-hidden="true" />
-                    {state.currentUser.email}
+                    <span className="topbar-user-email">{state.currentUser.email}</span>
                   </span>
                   <button
                     className="btn btn-quiet btn-sm"
@@ -110,10 +138,12 @@ export default function DashboardPage() {
                   {group.items.map((item) => {
                     const Icon = item.icon
                     const active = tab === item.id
+                    const badge = navBadge(item.id)
                     return (
                       <button key={item.id} className={`tab ${active ? 'active' : ''}`} type="button" aria-current={active ? 'page' : undefined} onClick={() => setTab(item.id)}>
                         <Icon size={19} aria-hidden="true" />
-                        <span>{item.label}</span>
+                        <span className="tab-label">{item.label}</span>
+                        {badge > 0 && <span className="sidebar-badge" aria-label={`${badge} items`}>{badge}</span>}
                       </button>
                     )
                   })}
@@ -122,11 +152,11 @@ export default function DashboardPage() {
             </nav>
             <div className="sidebar-note">
               <ShieldCheck size={20} aria-hidden="true" />
-              <p className="caption-3">Provider keys remain on the backend. Automation queues jobs for your review.</p>
+              <p className="caption-3">Provider keys remain on the backend. Automation stages roles for your review.</p>
             </div>
           </aside>
 
-          <main className="dashboard-main" id="main-content">
+          <main className="dashboard-main" id="main-content" ref={mainRef}>
             {state.healthError && <ErrorMsg error={`Could not reach the backend API. Details: ${state.healthError}`} />}
             {tab === 'discover' && <DiscoverPanel state={state} />}
             {tab === 'overview' && <OverviewPanel state={state} />}

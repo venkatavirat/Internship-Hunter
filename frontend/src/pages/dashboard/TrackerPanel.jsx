@@ -485,15 +485,25 @@ export default function TrackerPanel({ state }) {
                     />
                   </td>
                   <td>
-                    <button
-                      className={`btn btn-sm ${pendingDeleteId === application.id ? 'btn-danger' : 'btn-quiet'}`}
-                      type="button"
-                      onBlur={() => setPendingDeleteId(null)}
-                      onClick={() => deleteApp(application.id)}
-                    >
-                      <Trash size={16} aria-hidden="true" />
-                      {pendingDeleteId === application.id ? 'Confirm delete' : 'Delete'}
-                    </button>
+                    <div className="btn-row" style={{ gap: 6 }}>
+                      <button
+                        className={`btn btn-sm ${pendingDeleteId === application.id ? 'btn-danger' : 'btn-quiet'}`}
+                        type="button"
+                        onClick={() => deleteApp(application.id)}
+                      >
+                        <Trash size={16} aria-hidden="true" />
+                        {pendingDeleteId === application.id ? 'Confirm delete' : 'Delete'}
+                      </button>
+                      {pendingDeleteId === application.id && (
+                        <button
+                          className="btn btn-quiet btn-sm"
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

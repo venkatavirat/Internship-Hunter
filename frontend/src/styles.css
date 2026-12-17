@@ -531,6 +531,7 @@ svg {
 
 .hero-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   margin-bottom: 24px;
@@ -1357,6 +1358,53 @@ svg {
   border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
   background: var(--surface);
+}
+
+@media (min-width: 1101px) {
+  .dashboard-sidebar {
+    max-height: calc(100vh - 112px);
+    overflow-y: auto;
+  }
+}
+
+.topbar-user-pill {
+  max-width: 210px;
+}
+
+.topbar-user-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 1101px) {
+  .tab-label {
+    flex: 1;
+  }
+}
+
+.sidebar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #145b4c;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tab.active .sidebar-badge {
+  background: #11473b;
 }
 
 .sidebar-label {
@@ -2363,6 +2411,10 @@ tbody tr:last-child td {
 }
 
 .dashboard-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
   background:
     radial-gradient(ellipse at 92% 0, rgba(220, 239, 233, 0.48), transparent 30rem),
     var(--bg);
@@ -2413,6 +2465,53 @@ tbody tr:last-child td {
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.74);
   box-shadow: none;
+}
+
+@media (min-width: 1101px) {
+  .dashboard-sidebar {
+    max-height: calc(100vh - 112px);
+    overflow-y: auto;
+  }
+}
+
+.topbar-user-pill {
+  max-width: 210px;
+}
+
+.topbar-user-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 1101px) {
+  .tab-label {
+    flex: 1;
+  }
+}
+
+.sidebar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #145b4c;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tab.active .sidebar-badge {
+  background: #11473b;
 }
 
 .sidebar-label {
@@ -3289,8 +3388,8 @@ tbody tr:last-child td {
 
   .tab-nav {
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 4px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
   }
 
   .nav-group {
@@ -3320,6 +3419,14 @@ tbody tr:last-child td {
     min-height: 58px;
     white-space: normal;
     text-align: center;
+    position: relative;
+  }
+
+  .tab .sidebar-badge {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 10px;
   }
 
   .saved-search-list {
@@ -3664,6 +3771,16 @@ tbody tr:last-child td {
 
 .automation-run-row {
   padding: 12px 14px;
+}
+
+.job-card-head {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+  .topbar-user-pill {
+    max-width: 150px;
+  }
 }
 
 .dashboard-panel .stats {

@@ -66,8 +66,12 @@ export default function AIStatusPanel({ state }) {
             <article key={name} className="job-card">
               <div className="job-card-head" style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'flex-start'}}>
                 <div>
-                  <h3 className="title-2" style={{margin:0}}>{name}</h3>
-                  <p className="caption-3 muted" style={{marginTop:4}}>Configured: {String(p.configured)} · Enabled: {String(p.enabled)} · Successfully tested: {String(p.verified)}</p>
+                  <h3 className="title-2" style={{ margin: 0, textTransform: 'capitalize' }}>{name}</h3>
+                  <div className="btn-row" style={{ marginTop: 6, gap: 6 }}>
+                    <span className={`pill ${p.configured ? 'ok' : 'pill-quiet'}`}>{p.configured ? 'Configured' : 'No key set'}</span>
+                    <span className={`pill ${p.enabled ? 'info' : 'pill-quiet'}`}>{p.enabled ? 'Enabled' : 'Disabled'}</span>
+                    <span className={`pill ${p.verified ? 'ok' : 'warn'}`}>{p.verified ? 'Verified working' : 'Not yet tested'}</span>
+                  </div>
                 </div>
                 <span className={`pill ${badge.cls}`}><Icon size={14} aria-hidden="true"/> {badge.label}</span>
               </div>

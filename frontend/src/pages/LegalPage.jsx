@@ -13,7 +13,7 @@ const CONTENT = {
       },
       {
         heading: 'External requests',
-        body: 'Job discovery requests public listings from Remotive and Arbeitnow. When you run an AI feature, the backend sends the text you submitted to the configured AI provider.',
+        body: 'Job discovery requests public listings from Remotive, Arbeitnow, and Jobicy. When you run an AI-enabled feature, the backend sends the submitted job or resume text to your configured free-tier AI provider (or runs rule-based matching locally if unavailable).',
       },
       {
         heading: 'Storage',
@@ -24,8 +24,8 @@ const CONTENT = {
         body: 'You can edit or delete profile and tracker entries in the workspace. You can remove uploaded files before submitting them, and you can stop using the app at any time.',
       },
       {
-        heading: 'Optional access control',
-        body: 'A deployment owner can require Basic credentials. Those credentials are kept in browser memory for the current tab and are not written to local storage.',
+        heading: 'Account sessions',
+        body: 'Personal profile, resume, tracker, and automation data are scoped to your account and authenticated with HTTP-only session cookies so browser scripts cannot read session tokens.',
       },
     ],
   },
