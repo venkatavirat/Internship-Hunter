@@ -153,7 +153,7 @@ All backend settings live in [`backend/app/config.py`](backend/app/config.py) an
 | `DB_AUTO_CREATE` | `true` | Auto-creates tables and runs additive schema checks on startup |
 | `SESSION_COOKIE_NAME` | `ih_session` | HTTP-only cookie name for session auth |
 | `SESSION_TTL_DAYS` | `14` | Session lifetime in days |
-| `SESSION_COOKIE_SECURE` | `false` | Set `true` behind HTTPS in production |
+| `SESSION_COOKIE_SECURE` | `false` | Forces `Secure` session cookies outside production; when `APP_ENV=production`, session cookies are always marked `Secure` |
 | `SESSION_COOKIE_SAMESITE` | `lax` | Cookie SameSite policy (`lax`, `strict`, `none`) |
 | `AUTH_DEMO_ENABLED` | `false` (`true` in `.env.example`) | Enables `/api/auth/demo` in non-production environments |
 | `AUTH_DEMO_EMAIL` | `demo@internshiphunter.local` | Local demo user email |

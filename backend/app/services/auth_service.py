@@ -159,13 +159,21 @@ def revoke_session(db: Session, token: str | None) -> None:
     db.flush()
 
 
+def _session_cookie_secure(settings: Settings) -> bool:
+    # Production is HTTPS-only, so always mark session cookies Secure there even
+    # when SESSION_COOKIE_SECURE was not explicitly configured.
+    if str(getattr(settings, 'app_env', '')).strip().lower() == 'production':
+        return True
+    return bool(getattr(settings, 'session_cookie_secure', False))
+
+
 def set_session_cookie(response: Response, token: str, settings: Settings) -> None:
     response.set_cookie(
         key=getattr(settings, 'session_cookie_name', 'ih_session'),
         value=token,
         max_age=max(1, int(getattr(settings, 'session_ttl_days', 14))) * 24 * 60 * 60,
         httponly=True,
-        secure=bool(getattr(settings, 'session_cookie_secure', False)),
+        secure=_session_cookie_secure(settings),
         samesite=getattr(settings, 'session_cookie_samesite', 'lax'),
         path='/',
     )
@@ -176,7 +184,7 @@ def clear_session_cookie(response: Response, settings: Settings) -> None:
         key=getattr(settings, 'session_cookie_name', 'ih_session'),
         path='/',
         httponly=True,
-        secure=bool(getattr(settings, 'session_cookie_secure', False)),
+        secure=_session_cookie_secure(settings),
         samesite=getattr(settings, 'session_cookie_samesite', 'lax'),
     )
 

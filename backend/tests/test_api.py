@@ -1377,6 +1377,33 @@ def test_session_register_login_persistence_and_logout():
     assert anon.get("/api/auth/me").status_code == 200
 
 
+def test_session_cookie_is_secure_in_production_even_without_env_flag():
+    from types import SimpleNamespace
+    from fastapi import Response
+    from app.services.auth_service import clear_session_cookie, set_session_cookie
+
+    prod = SimpleNamespace(
+        session_cookie_name="ih_session", session_ttl_days=14,
+        session_cookie_secure=False, session_cookie_samesite="lax", app_env="production",
+    )
+    response = Response()
+    set_session_cookie(response, "token-value", prod)
+    cookie_header = response.headers.get("set-cookie", "")
+    assert "httponly" in cookie_header.lower()
+    assert "secure" in cookie_header.lower()
+    cleared = Response()
+    clear_session_cookie(cleared, prod)
+    assert "secure" in cleared.headers.get("set-cookie", "").lower()
+
+    dev = SimpleNamespace(
+        session_cookie_name="ih_session", session_ttl_days=14,
+        session_cookie_secure=False, session_cookie_samesite="lax", app_env="development",
+    )
+    local = Response()
+    set_session_cookie(local, "token-value", dev)
+    assert "secure" not in local.headers.get("set-cookie", "").lower()
+
+
 def test_demo_account_development_only_and_preserves_data(monkeypatch, tmp_path):
     from app.config import Settings
 
