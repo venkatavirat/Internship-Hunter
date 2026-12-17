@@ -70,6 +70,9 @@ const defaultAutomationSettings = {
   allowed_roles: '',
   excluded_companies: '',
   mode: 'manual_review_only',
+  default_query: 'software engineering intern',
+  schedule_frequency: 'daily',
+  schedule_timezone: 'UTC',
 }
 
 function automationSettingsToForm(settings = {}) {
@@ -83,6 +86,9 @@ function automationSettingsToForm(settings = {}) {
     allowed_roles: settings.allowed_roles || '',
     excluded_companies: settings.excluded_companies || '',
     mode: settings.mode || defaultAutomationSettings.mode,
+    default_query: settings.default_query || defaultAutomationSettings.default_query,
+    schedule_frequency: settings.schedule_frequency || defaultAutomationSettings.schedule_frequency,
+    schedule_timezone: settings.schedule_timezone || defaultAutomationSettings.schedule_timezone,
   }
 }
 
@@ -175,6 +181,7 @@ export function useDashboardState(setTab) {
   const [automationSettings, setAutomationSettings] = useState(defaultAutomationSettings)
   const [automationLoading, setAutomationLoading] = useState(false)
   const [automationSaving, setAutomationSaving] = useState(false)
+  const [automationQueueActingId, setAutomationQueueActingId] = useState(null)
   const [automationErr, setAutomationErr] = useState('')
   const [automationMsg, setAutomationMsg] = useState('')
 
@@ -1084,12 +1091,13 @@ export function useDashboardState(setTab) {
     }
   }
 
-  async function onRunAutomation() {
+  async function onRunAutomation(customQuery = '') {
     setAutomationSaving(true)
     setAutomationErr('')
     setAutomationMsg('')
     try {
-      const result = await api.runAutomation({ query, limit: 10 })
+      const effectiveQuery = String(customQuery || automationSettings.default_query || query || '').trim()
+      const result = await api.runAutomation({ query: effectiveQuery, limit: 10 })
       setAutomation(result.status)
       if (result.status?.settings) setAutomationSettings(automationSettingsToForm(result.status.settings))
       if (result.run.status === 'failed' || result.run.status === 'stopped') {
@@ -1104,6 +1112,36 @@ export function useDashboardState(setTab) {
       handleApiError(error, setAutomationErr)
     } finally {
       setAutomationSaving(false)
+    }
+  }
+
+  async function onApproveAutomationItem(itemId, targetStatus = 'interested') {
+    setAutomationQueueActingId(itemId)
+    setAutomationErr('')
+    setAutomationMsg('')
+    try {
+      const updated = await api.approveAutomationItem(itemId, { target_status: targetStatus })
+      setAutomationMsg(`Added "${updated.title}" to Application Tracker as ${targetStatus}.`)
+      await Promise.all([loadAutomation(), loadApps({ silent: true })])
+    } catch (error) {
+      handleApiError(error, setAutomationErr)
+    } finally {
+      setAutomationQueueActingId(null)
+    }
+  }
+
+  async function onDismissAutomationItem(itemId) {
+    setAutomationQueueActingId(itemId)
+    setAutomationErr('')
+    setAutomationMsg('')
+    try {
+      const updated = await api.dismissAutomationItem(itemId)
+      setAutomationMsg(`Dismissed "${updated.title}" from the review queue.`)
+      await Promise.all([loadAutomation(), loadApps({ silent: true })])
+    } catch (error) {
+      handleApiError(error, setAutomationErr)
+    } finally {
+      setAutomationQueueActingId(null)
     }
   }
 
@@ -1152,7 +1190,8 @@ export function useDashboardState(setTab) {
     resumePreview, resumePreviewLoading, onPreviewResume, runFitFromResume,
     resumeCompareLeft, setResumeCompareLeft, resumeCompareRight, setResumeCompareRight, resumeCompare, resumeCompareLoading, compareSelectedVersions,
     apps, setApps, appsLoading, appsErr, appsMsg, setAppsMsg, updatingAppId, loadApps, createManualApplication, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
-    automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationErr, automationMsg,
+    automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationQueueActingId, automationErr, automationMsg,
     loadAutomation, onSaveAutomationSettings, onRunAutomation, onPauseAutomation, onResumeAutomation, onStopAutomation,
+    onApproveAutomationItem, onDismissAutomationItem,
   }
 }

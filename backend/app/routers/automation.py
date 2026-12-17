@@ -1,12 +1,29 @@
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.security import HTTPBasicCredentials
 from sqlalchemy.orm import Session
 
 from ..auth import auth_or_automation_secret, require_authenticated_user, security
 from ..db import get_db
 from ..models.db_models import User
-from ..models.schemas import AutomationRunRequest, AutomationRunResult, AutomationSettingsIn, AutomationSettingsOut, AutomationStatusOut
-from ..services.automation_service import build_status, get_or_create_settings, log_event, run_discovery_and_automation
+from ..models.schemas import (
+    AutomationQueueActionIn,
+    AutomationQueueItemOut,
+    AutomationRunRequest,
+    AutomationRunResult,
+    AutomationSettingsIn,
+    AutomationSettingsOut,
+    AutomationStatusOut,
+)
+from ..services.automation_service import (
+    _serialize_queue_item,
+    approve_queue_item,
+    build_status,
+    dismiss_queue_item,
+    get_or_create_settings,
+    log_event,
+    run_discovery_and_automation,
+    validate_timezone,
+)
 
 router = APIRouter()
 
@@ -31,8 +48,15 @@ def update_automation_settings(
     current_user: User = Depends(require_authenticated_user),
     db: Session = Depends(get_db),
 ):
+    data = payload.model_dump()
+    try:
+        data['schedule_timezone'] = validate_timezone(data.get('schedule_timezone'))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    data['default_query'] = (data.get('default_query') or '').strip() or 'software engineering intern'
+
     settings = get_or_create_settings(db, user_id=current_user.id)
-    for field, value in payload.model_dump().items():
+    for field, value in data.items():
         setattr(settings, field, value)
     db.add(settings)
     db.commit()
@@ -88,3 +112,35 @@ def automation_resume(current_user: User = Depends(require_authenticated_user), 
     db.refresh(settings)
     log_event(db, run_id=None, level='info', event='resumed', message='Automation resumed.', user_id=current_user.id)
     return settings
+
+
+@router.post('/automation/queue/{item_id}/approve', response_model=AutomationQueueItemOut)
+def automation_queue_approve(
+    item_id: int,
+    payload: AutomationQueueActionIn | None = None,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+):
+    action = payload or AutomationQueueActionIn()
+    item = approve_queue_item(
+        db,
+        user_id=current_user.id,
+        item_id=item_id,
+        target_status=action.target_status,
+        notes=action.notes,
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail='Queue item not found')
+    return _serialize_queue_item(item)
+
+
+@router.post('/automation/queue/{item_id}/dismiss', response_model=AutomationQueueItemOut)
+def automation_queue_dismiss(
+    item_id: int,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+):
+    item = dismiss_queue_item(db, user_id=current_user.id, item_id=item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail='Queue item not found')
+    return _serialize_queue_item(item)

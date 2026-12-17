@@ -98,6 +98,7 @@ class Application(Base):
     url: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(50), default="saved")  # interested/saved/applied/assessment/interview/offer/rejected/withdrawn/queued/failed/manual_review
     notes: Mapped[str] = mapped_column(Text, default="")
+    origin: Mapped[str] = mapped_column(String(30), default="manual")  # manual/discovery/automation
     job_description: Mapped[str] = mapped_column(Text, default="")
     match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     applied_date: Mapped[str] = mapped_column(String(32), default="")
@@ -178,6 +179,9 @@ class AutomationSettings(Base):
     allowed_roles: Mapped[str] = mapped_column(Text, default="")
     excluded_companies: Mapped[str] = mapped_column(Text, default="")
     mode: Mapped[str] = mapped_column(String(50), default="mock")  # mock/manual_review_only
+    default_query: Mapped[str] = mapped_column(String(120), default="software engineering intern")
+    schedule_frequency: Mapped[str] = mapped_column(String(32), default="daily")
+    schedule_timezone: Mapped[str] = mapped_column(String(64), default="UTC")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
@@ -209,6 +213,31 @@ class AutomationLog(Base):
     message: Mapped[str] = mapped_column(Text, default="")
     job_key: Mapped[str] = mapped_column(String(300), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AutomationQueueItem(Base):
+    __tablename__ = "automation_queue_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    job_listing_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("job_listings.id"), index=True, nullable=True)
+    run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("automation_runs.id"), index=True, nullable=True)
+    external_id: Mapped[str] = mapped_column(String(200), default="")
+    source: Mapped[str] = mapped_column(String(100), default="")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    company: Mapped[str] = mapped_column(String(300), default="")
+    location: Mapped[str] = mapped_column(String(200), default="")
+    url: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    analysis_mode: Mapped[str] = mapped_column(String(30), default="rule_based")
+    selection_reason: Mapped[str] = mapped_column(Text, default="")
+    matched_skills_json: Mapped[str] = mapped_column(Text, default="[]")
+    missing_skills_json: Mapped[str] = mapped_column(Text, default="[]")
+    status: Mapped[str] = mapped_column(String(30), default="pending", index=True)  # pending/approved/dismissed
+    application_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("applications.id"), index=True, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class AIUsageDaily(Base):

@@ -240,7 +240,7 @@ def _ensure_user_ownership_columns(target_engine=None) -> None:
 
 
 def _ensure_application_columns(target_engine=None) -> None:
-    """Additive date columns for Phase 6 Application Tracker on SQLite and PostgreSQL."""
+    """Additive columns for Application Tracker on SQLite and PostgreSQL."""
     target_engine = target_engine or engine
     inspector = inspect(target_engine)
     if not inspector.has_table("applications"):
@@ -251,6 +251,28 @@ def _ensure_application_columns(target_engine=None) -> None:
             continue
         with target_engine.begin() as conn:
             conn.exec_driver_sql(f"ALTER TABLE applications ADD COLUMN {col_name} VARCHAR(32) DEFAULT ''")
+    if "origin" not in cols:
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE applications ADD COLUMN origin VARCHAR(30) DEFAULT 'manual'")
+
+
+def _ensure_automation_columns(target_engine=None) -> None:
+    """Additive schedule/query columns for Phase 7 Automation on SQLite and PostgreSQL."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    if not inspector.has_table("automation_settings"):
+        return
+    cols = {c["name"] for c in inspector.get_columns("automation_settings")}
+    additions = {
+        "default_query": "ALTER TABLE automation_settings ADD COLUMN default_query VARCHAR(120) DEFAULT 'software engineering intern'",
+        "schedule_frequency": "ALTER TABLE automation_settings ADD COLUMN schedule_frequency VARCHAR(32) DEFAULT 'daily'",
+        "schedule_timezone": "ALTER TABLE automation_settings ADD COLUMN schedule_timezone VARCHAR(64) DEFAULT 'UTC'",
+    }
+    for col_name, stmt in additions.items():
+        if col_name in cols:
+            continue
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql(stmt)
 
 
 def init_db() -> None:
@@ -263,6 +285,7 @@ def init_db() -> None:
     _ensure_sqlite_columns()
     _ensure_user_ownership_columns()
     _ensure_application_columns()
+    _ensure_automation_columns()
     _ensure_match_result_schema()
     # Seed local-dev/demo users and attach legacy orphan data only when explicitly enabled.
     try:

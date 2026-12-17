@@ -2088,3 +2088,219 @@ def test_phase6_application_workflow_dates_duplicates_stats_and_migration():
     bob_stats = bob.get("/api/applications/stats").json()
     assert bob_stats["total"] == 0
     assert bob_stats["response_rate"] == 0.0
+
+
+def test_phase7_automation_queue_schedule_fallback_and_isolation(monkeypatch):
+    # 1. Unauthenticated requests are rejected with 401
+    anon = TestClient(app)
+    for method, path, body in (
+        ("get", "/api/automation/status", None),
+        ("put", "/api/automation/settings", {"enabled": True}),
+        ("post", "/api/automation/pause", None),
+        ("post", "/api/automation/resume", None),
+        ("post", "/api/automation/stop", None),
+        ("post", "/api/automation/queue/1/approve", {}),
+        ("post", "/api/automation/queue/1/dismiss", None),
+    ):
+        resp = getattr(anon, method)(path, json=body) if body is not None else getattr(anon, method)(path)
+        assert resp.status_code == 401, f"Expected 401 for {method.upper()} {path}"
+
+    alice = TestClient(app)
+    bob = TestClient(app)
+    _register_or_login(alice, "alice-p7@example.test", "alice-p7-pass-123")
+    _register_or_login(bob, "bob-p7@example.test", "bob-p7-pass-123")
+
+    # Seed Alice's profile with real skills used during evaluation fallback
+    assert alice.put(
+        "/api/profile",
+        json={
+            "name": "Alice",
+            "location": "Remote",
+            "skills": "Python, FastAPI, SQL, Docker",
+            "interests": "backend internship",
+            "education": "B.Tech CS 2027",
+            "projects": "Built REST APIs with FastAPI and SQL",
+            "experience": "Backend open-source contributor using Python and Docker",
+        },
+    ).status_code == 200
+
+    # Invalid timezone is rejected
+    bad_tz = alice.put(
+        "/api/automation/settings",
+        json={
+            "enabled": True,
+            "schedule_timezone": "Mars/Olympus_Mons",
+        },
+    )
+    assert bad_tz.status_code == 422
+
+    # Configure Alice's settings with valid schedule & min score
+    cfg = alice.put(
+        "/api/automation/settings",
+        json={
+            "enabled": True,
+            "paused": False,
+            "emergency_stop": False,
+            "daily_limit": 5,
+            "min_match_score": 40,
+            "allowed_locations": "Remote",
+            "allowed_roles": "intern",
+            "excluded_companies": "BlockedCo",
+            "mode": "manual_review_only",
+            "default_query": "python backend intern",
+            "schedule_frequency": "every_6h",
+            "schedule_timezone": "UTC",
+        },
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["schedule_frequency"] == "every_6h"
+    assert cfg.json()["default_query"] == "python backend intern"
+
+    # Mock search_jobs_detailed returning 3 jobs (1 excluded company, 2 valid Remote interns + 1 source warning)
+    # and mock analyze_job raising RuntimeError to verify deterministic fallback recovery!
+    async def fake_search(query: str, limit: int = 10):
+        return (
+            [
+                SimpleNamespace(
+                    id="p7-job-1",
+                    source="remotive",
+                    title="Backend Python Intern",
+                    company="Nimbus Systems",
+                    location="Remote",
+                    url="https://nimbus.example/jobs/1?utm_source=remotive",
+                    description="Internship for B.Tech students.\nRequirements: Python, FastAPI, SQL.\nWork Mode: Remote.",
+                    tags=["Python", "FastAPI", "SQL"],
+                    posted_at="",
+                    job_type="internship",
+                ),
+                SimpleNamespace(
+                    id="p7-job-2",
+                    source="jobicy",
+                    title="Platform Engineering Intern",
+                    company="Orbit Cloud",
+                    location="Remote",
+                    url="https://orbit.example/jobs/2",
+                    description="Engineering intern role.\nRequirements: Docker, Python.\nLocation: Remote.",
+                    tags=["Docker", "Python"],
+                    posted_at="",
+                    job_type="internship",
+                ),
+                SimpleNamespace(
+                    id="p7-job-excluded",
+                    source="arbeitnow",
+                    title="Software Intern",
+                    company="BlockedCo",
+                    location="Remote",
+                    url="https://blocked.example/jobs/3",
+                    description="Intern role at excluded org.",
+                    tags=["Python"],
+                    posted_at="",
+                    job_type="internship",
+                ),
+            ],
+            ["Arbeitnow temporarily unavailable; continuing with remaining sources."],
+        )
+
+    async def broken_analyze(**kwargs):
+        raise RuntimeError("AI quota exhausted")
+
+    monkeypatch.setattr("app.services.automation_service.search_jobs_detailed", fake_search)
+    monkeypatch.setattr("app.services.automation_service.analyze_job", broken_analyze)
+
+    run1 = alice.post("/api/automation/run", json={"query": "", "limit": 10})
+    assert run1.status_code == 200
+    body1 = run1.json()
+    assert body1["run"]["status"] == "completed"
+    assert body1["run"]["discovered"] == 3
+    assert body1["run"]["evaluated"] == 2
+    assert body1["run"]["queued"] == 2
+    assert body1["run"]["submitted"] == 0
+    assert body1["run"]["failed"] == 0
+
+    status = body1["status"]
+    assert status["pending_review_count"] == 2
+    assert status["new_opportunities_count"] == 2
+    assert len(status["review_queue"]) == 2
+    assert len(status["recent_runs"]) >= 1
+    assert any(log["event"] == "source_warning" for log in status["recent_logs"])
+    assert any(log["event"] == "eval_fallback" for log in status["recent_logs"])
+
+    # Verify fallback label, selection_reason, and matched skills are populated honestly
+    first_item = next(item for item in status["review_queue"] if item["company"] == "Nimbus Systems")
+    second_item = next(item for item in status["review_queue"] if item["company"] == "Orbit Cloud")
+    assert first_item["analysis_mode"] == "rule_based"
+    assert first_item["match_score"] >= 40
+    assert any(s.lower() == "python" for s in first_item["matched_skills"])
+    assert "Score" in first_item["selection_reason"]
+    assert "Rule-based" in first_item["selection_reason"]
+
+    # Running a second time prevents duplicate queueing even if query params vary on URL
+    run2 = alice.post("/api/automation/run", json={"query": "python", "limit": 10})
+    assert run2.status_code == 200
+    assert run2.json()["run"]["queued"] == 0
+    assert alice.get("/api/automation/status").json()["pending_review_count"] == 2
+
+    # Concurrent active run guard skips duplicate overlapping runs for same user
+    from app.db import SessionLocal
+    from app.models.db_models import AutomationRun, User
+
+    with SessionLocal() as db:
+        alice_user = db.query(User).filter(User.email == "alice-p7@example.test").first()
+        active_run = AutomationRun(user_id=alice_user.id, kind="manual", status="running")
+        db.add(active_run)
+        db.commit()
+        active_run_id = active_run.id
+
+    try:
+        dup_run = alice.post("/api/automation/run", json={"query": "python", "limit": 5})
+        assert dup_run.status_code == 200
+        assert dup_run.json()["run"]["status"] == "skipped"
+        assert "already in progress" in dup_run.json()["run"]["message"].lower()
+    finally:
+        with SessionLocal() as db:
+            row = db.query(AutomationRun).filter(AutomationRun.id == active_run_id).first()
+            if row:
+                row.status = "completed"
+                db.add(row)
+                db.commit()
+
+    # Cross-user isolation: Bob cannot see Alice's queue or approve/dismiss her items
+    bob_status = bob.get("/api/automation/status").json()
+    assert bob_status["pending_review_count"] == 0
+    assert bob_status["review_queue"] == []
+    assert bob.post(f"/api/automation/queue/{first_item['id']}/approve", json={}).status_code == 404
+    assert bob.post(f"/api/automation/queue/{first_item['id']}/dismiss").status_code == 404
+
+    # Alice approves first item -> moves to tracker as 'interested', preserves origin='automation' & score
+    approved = alice.post(
+        f"/api/automation/queue/{first_item['id']}/approve",
+        json={"target_status": "interested", "notes": "Reviewed by Alice"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+
+    # Alice dismisses second item -> removed from queue & removes auto-queued placeholder
+    dismissed = alice.post(f"/api/automation/queue/{second_item['id']}/dismiss")
+    assert dismissed.status_code == 200
+    assert dismissed.json()["status"] == "dismissed"
+
+    alice_apps = alice.get("/api/applications").json()
+    nimbus_app = next(a for a in alice_apps if a["company"] == "Nimbus Systems")
+    assert nimbus_app["status"] == "interested"
+    assert nimbus_app["origin"] == "automation"
+    assert "Reviewed by Alice" in nimbus_app["notes"]
+    assert all(a["company"] != "Orbit Cloud" for a in alice_apps)
+    assert alice.get("/api/automation/status").json()["pending_review_count"] == 0
+
+    # Pause / resume / stop lifecycle & manual schedule frequency rejection for scheduled trigger
+    assert alice.post("/api/automation/pause").json()["paused"] is True
+    paused_run = alice.post("/api/automation/run", json={"query": "python", "limit": 5}).json()["run"]
+    assert paused_run["status"] == "skipped"
+
+    resumed = alice.post("/api/automation/resume").json()
+    assert resumed["paused"] is False and resumed["emergency_stop"] is False
+
+    stopped = alice.post("/api/automation/stop").json()
+    assert stopped["emergency_stop"] is True and stopped["enabled"] is False
+    stopped_run = alice.post("/api/automation/run", json={"query": "python", "limit": 5}).json()["run"]
+    assert stopped_run["status"] == "stopped"

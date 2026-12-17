@@ -227,6 +227,13 @@ def create_application(
         return _to_out(existing, duplicate_existing=True)
 
     data = payload.model_dump()
+    raw_origin = (payload.origin or "").strip().lower()
+    if raw_origin in {"manual", "discovery", "automation"}:
+        data["origin"] = raw_origin
+    elif payload.job_id.strip() or payload.source.strip().lower() in {"remotive", "arbeitnow", "jobicy", "analysis"}:
+        data["origin"] = "discovery"
+    else:
+        data["origin"] = "manual"
     data["title"] = payload.title.strip()
     data["company"] = payload.company.strip()
     data["location"] = payload.location.strip()

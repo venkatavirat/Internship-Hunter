@@ -3605,6 +3605,67 @@ tbody tr:last-child td {
   font-size: 11px;
 }
 
+.automation-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid #b8d8e6;
+  border-radius: 10px;
+  background: #edf7fb;
+  color: #164e63;
+  font-size: 13px;
+}
+
+.automation-run-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  padding: 14px 16px;
+  border: 1px solid #e0e7e9;
+  border-radius: 12px;
+  background: #fbfdfe;
+}
+
+.automation-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.automation-queue-list {
+  display: grid;
+  gap: 12px;
+}
+
+.automation-queue-card {
+  padding: 14px 16px;
+}
+
+.automation-queue-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.automation-skill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.automation-run-row {
+  padding: 12px 14px;
+}
+
 .dashboard-panel .stats {
   gap: 10px;
 }

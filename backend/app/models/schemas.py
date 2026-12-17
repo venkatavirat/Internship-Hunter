@@ -323,6 +323,7 @@ class ApplicationIn(BaseModel):
     url: str = Field(default="", max_length=2000)
     status: ApplicationStatus = "interested"
     notes: str = Field(default="", max_length=10000)
+    origin: str = Field(default="", max_length=30)
     source: str = Field(default="", max_length=100)
     job_id: str = Field(default="", max_length=200)
     job_description: str = Field(default="", max_length=30000)
@@ -512,6 +513,9 @@ class AutomationSettingsOut(BaseModel):
     allowed_roles: str = ""
     excluded_companies: str = ""
     mode: str = "mock"
+    default_query: str = "software engineering intern"
+    schedule_frequency: str = "daily"
+    schedule_timezone: str = "UTC"
     updated_at: datetime | None = None
     model_config = {"from_attributes": True}
 
@@ -526,6 +530,9 @@ class AutomationSettingsIn(BaseModel):
     allowed_roles: str = Field(default="", max_length=2000)
     excluded_companies: str = Field(default="", max_length=2000)
     mode: Literal["mock", "manual_review_only"] = "mock"
+    default_query: str = Field(default="software engineering intern", max_length=120)
+    schedule_frequency: Literal["manual", "every_6h", "every_12h", "daily", "weekly"] = "daily"
+    schedule_timezone: str = Field(default="UTC", max_length=64)
 
 
 class AutomationRunOut(BaseModel):
@@ -554,11 +561,41 @@ class AutomationLogOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class AutomationQueueItemOut(BaseModel):
+    id: int
+    run_id: int | None = None
+    external_id: str = ""
+    source: str = ""
+    title: str
+    company: str = ""
+    location: str = ""
+    url: str = ""
+    description: str = ""
+    match_score: int | None = None
+    analysis_mode: str = "rule_based"
+    selection_reason: str = ""
+    matched_skills: list[str] = Field(default_factory=list)
+    missing_skills: list[str] = Field(default_factory=list)
+    status: Literal["pending", "approved", "dismissed"] = "pending"
+    application_id: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class AutomationQueueActionIn(BaseModel):
+    target_status: Literal["interested", "applied"] = "interested"
+    notes: str = Field(default="", max_length=2000)
+
+
 class AutomationStatusOut(BaseModel):
     settings: AutomationSettingsOut
     last_run: AutomationRunOut | None = None
+    recent_runs: list[AutomationRunOut] = Field(default_factory=list)
     counts: dict[str, int] = Field(default_factory=dict)
     queue_size: int = 0
+    pending_review_count: int = 0
+    new_opportunities_count: int = 0
+    review_queue: list[AutomationQueueItemOut] = Field(default_factory=list)
     recent_logs: list[AutomationLogOut] = Field(default_factory=list)
     worker_note: str = ""
 

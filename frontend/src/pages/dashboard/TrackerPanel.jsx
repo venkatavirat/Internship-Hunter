@@ -409,9 +409,14 @@ export default function TrackerPanel({ state }) {
                     </p>
                   </td>
                   <td>
-                    <span className={`pill ${statusPillClass(application.status)}`} style={{ marginBottom: 6 }}>
-                      {statusLabel(application.status)}
-                    </span>
+                    <div className="btn-row" style={{ gap: 6, marginBottom: 6 }}>
+                      <span className={`pill ${statusPillClass(application.status)}`}>
+                        {statusLabel(application.status)}
+                      </span>
+                      {application.origin === 'automation' && (
+                        <span className="pill info" title="Discovered by automation">Automation</span>
+                      )}
+                    </div>
                     <select
                       className="status-select body-6"
                       value={application.status}

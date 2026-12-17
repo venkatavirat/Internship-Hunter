@@ -144,6 +144,9 @@ export const api = {
   pauseAutomation: () => request('/automation/pause', { method: 'POST' }),
   resumeAutomation: () => request('/automation/resume', { method: 'POST' }),
   stopAutomation: () => request('/automation/stop', { method: 'POST' }),
+  approveAutomationItem: (id, payload = { target_status: 'interested' }) =>
+    request(`/automation/queue/${id}/approve`, { method: 'POST', body: JSON.stringify(payload) }),
+  dismissAutomationItem: (id) => request(`/automation/queue/${id}/dismiss`, { method: 'POST' }),
   aiStatus: () => request('/ai/status'),
   downloadTailoredPdf: async (payload) => {
     const controller = new AbortController();
