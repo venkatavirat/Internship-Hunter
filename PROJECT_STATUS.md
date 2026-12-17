@@ -1,5 +1,31 @@
 # Internship Hunter — Project Status
 
+## 2026-12-17 — External Applications, Complete Tracker & Email Sync
+
+### Delivered
+
+- Read-only Gmail API and Microsoft Graph OAuth 2.0 connections with multiple accounts, one-time user-bound state, encrypted token storage, token refresh/expiry handling, disconnect/revoke, and truthful provider/encryption configuration status.
+- Deterministic email classification and extraction for confirmations, received acknowledgements, assessments, interviews/rescheduling, shortlists, offers, rejections, information requests, and application updates. Job alerts, newsletters, promotions, and unrelated messages are ignored; email content is never sent to AI providers.
+- High-confidence auto-match/create and status progression that never regresses an advanced stage; medium-confidence review queue with accept/dismiss/reassign/correction actions; low-confidence ignore; duplicate protection by provider message ID and Message-ID/content hash across messages and accounts.
+- Complete tracker fields, 11 lifecycle statuses plus legacy statuses, status history events, detail view with linked email timeline, search/filter/company/source/date/sort/pagination, Kanban and table views, follow-ups/overdue tracking, real database statistics and conversion rates, CSV import preview/validation/duplicates, and delete confirmation.
+- Scheduled email sync integrated with the existing external GitHub Actions workflow; per-user enable/frequency controls, incremental provider cursors, retry/rate-limit handling, duplicate-run locks, sync run history, and manual sync.
+- Additive migrations only: new tables `application_events`, `email_accounts`, `email_oauth_states`, `email_messages`, `email_sync_runs`; new columns on `applications` and `automation_settings`; no data deletion.
+
+### Verification evidence
+
+- Backend: `python -m compileall -q app tests && python -m pytest -q` → **91 passed** (83 existing + 8 lifecycle/integration tests covering OAuth state/token encryption, classification, sync lifecycle, dedupe/cross-account, user isolation, tracker history/filters/stats, CSV import, provider parsing/rate limits, token refresh and scheduled sync).
+- Frontend: `npm run lint` → passed; `npm run build` → succeeded (standard large-chunk advisory only).
+- Real-data migration check on a temporary copy of `data/internship_hunter.db` (original untouched): `init_db()` ran three times, `PRAGMA integrity_check` returned `ok`, row counts unchanged (`job_listings=832`, `applications=3`, `users=3`, `match_results=45`, `profiles=4`, `resume_versions=0`, `saved_searches=0`), and all new tables/columns were present.
+- Production deployment: implementation commit `1ae32d2` pushed to `origin/main`; Vercel production deployment `dpl_8UE4WwkcZ6GSNagPc4uJWsKJ2By6` (redeployed after env additions) is `Ready` at `https://internship-hunter-jet.vercel.app`. Production checks: `/api/health` `200`, `/api/auth/status` `200`, `/api/jobs/suggestions?q=intern` `200` with existing job records, `/` `200`, new frontend bundle contains `Kanban`/`Import CSV`, and unauthenticated `/api/emails/overview`, `/api/emails/status`, `/api/emails/sync-scheduled` and `/api/applications/import` return `401` (routes live and auth-protected).
+- Production environment: `DB_AUTO_CREATE=true`; `EMAIL_TOKEN_ENCRYPTION_KEY` and canonical `OAUTH_REDIRECT_BASE=https://internship-hunter-jet.vercel.app` added to Production only (values not printed).
+
+### Not verified / limitations
+
+- Live Gmail/Outlook connection is blocked by missing OAuth client credentials (`GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET`, `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET`). Provider parsing, exchange, refresh, sync, and disconnect are verified with deterministic mocks/synthetic emails, not live mailboxes.
+- Authenticated production queries to the new email tables were not exercised because production user credentials were not used; startup/routing/DB connectivity and existing public job data were verified. Live PostgreSQL schema inspection was not performed.
+- Playwright browser suite was not rerun per project direction; UI changes are lint/build verified and production bundle presence verified, not manually browser-tested in this run.
+- No paid services added; no real external application submitted.
+
 ## Current acceptance state
 
 - **Internship Hunter 2.0 redesign — implementation in progress:** dynamic empty-query discovery, modular source adapters, grouped responsive workspace navigation, redesigned Discover/Profile/Resume/Automation/AI views, source freshness/status, and stale detail-response guards have been implemented.

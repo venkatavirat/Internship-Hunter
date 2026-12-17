@@ -22,11 +22,12 @@ SQLAlchemy models live in [`backend/app/models/db_models.py`](backend/app/models
 - **Auth & Sessions:** `User`, `UserSession`
 - **Candidate Data (per-user `user_id`):** `Profile`, `ProfileExtra`, `ResumeVersion`, `SavedSearch`
 - **Discovery & Matching:** `JobListing`, `JobSourceState`, `MatchResult` (unique key on `(COALESCE(user_id, 0), job_id, profile_fingerprint, job_fingerprint, algorithm_version)`)
-- **Tracker:** `Application` (`origin` `manual|discovery|automation`, `applied_date`, `deadline_date`, `follow_up_date`, status lifecycle + legacy statuses)
+- **Tracker:** `Application` (`origin` `manual|discovery|automation|email|csv`, extended fields for employment type, salary, resume/cover letter, recruiter, next action, interview date, assessment deadline, follow-up completion; status lifecycle + legacy statuses), `ApplicationEvent` (status history/audit trail)
+- **External Email Sync (per-user `user_id`):** `EmailAccount`, `EmailOAuthState`, `EmailMessage`, `EmailSyncRun`; read-only Gmail/Microsoft Graph OAuth with Fernet-encrypted tokens (`EMAIL_TOKEN_ENCRYPTION_KEY` required in production)
 - **Automation (per-user `user_id`):** `AutomationSettings` (`default_query`, `schedule_frequency`, `schedule_timezone`, criteria & safety switches), `AutomationRun`, `AutomationQueueItem` (`pending|approved|dismissed`, linked `application_id`), `AutomationLog`
 - **AI Tracking:** `AIUsageDaily`, `AICacheEntry`
 
-Startup `init_db()` in [`backend/app/db.py`](backend/app/db.py) calls `Base.metadata.create_all` followed by idempotent `ALTER TABLE` / index migrations (`_ensure_sqlite_columns`, `_ensure_user_ownership_columns`, `_ensure_application_columns`, `_ensure_automation_columns`, `_ensure_match_result_schema`) compatible with SQLite and PostgreSQL. Never delete `data/internship_hunter.db`.
+Startup `init_db()` in [`backend/app/db.py`](backend/app/db.py) calls `Base.metadata.create_all` followed by idempotent `ALTER TABLE` / index migrations (`_ensure_sqlite_columns`, `_ensure_user_ownership_columns`, `_ensure_application_columns`, `_ensure_automation_columns`, `_ensure_match_result_schema`) compatible with SQLite and PostgreSQL. Never delete `data/internship_hunter.db`. New email/lifecycle tables and additive application/automation columns were verified on a temporary copy of the real DB (`integrity_check=ok`, row counts unchanged).
 
 ---
 
@@ -77,8 +78,9 @@ npm run dev
 
 1. **Secrets & `.gitignore`:** `.env`, `.env.*` (except `.env.example`), `data/`, `*.db`, `dev_demo_credentials.txt`, `.venv/`, and `frontend/node_modules/` are excluded via [`.gitignore`](.gitignore). Verify `git status` before committing.
 2. **Git on Proxied Windows Environments:** If system TLS (`schannel`) hits proxy/revocation errors during `git push` or `git fetch`, use `git -c http.sslBackend=openssl` with `$env:GIT_TERMINAL_PROMPT = "0"`.
-3. **Production Deployment (`vercel.json`):** Configure `DATABASE_URL` or `POSTGRES_URL`, `APP_ENV=production` (disables dev demo login automatically), `SESSION_COOKIE_SECURE=true`, `FRONTEND_ORIGINS`, and optional `GEMINI_API_KEY` / `AUTOMATION_SECRET` in hosting environment variables. Do not use local SQLite on serverless filesystems.
+3. **Production Deployment (`vercel.json`):** Configure `DATABASE_URL` or `POSTGRES_URL`, `APP_ENV=production` (disables dev demo login automatically), `SESSION_COOKIE_SECURE=true`, `FRONTEND_ORIGINS`, and optional `GEMINI_API_KEY` / `AUTOMATION_SECRET` in hosting environment variables. For email sync also set `EMAIL_TOKEN_ENCRYPTION_KEY` (required in production) and optionally `OAUTH_REDIRECT_BASE` (canonical public origin for OAuth callbacks), plus `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET` and `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` (`OUTLOOK_TENANT`, default `common`). Register callback URIs `<origin>/api/emails/oauth/gmail/callback` and `<origin>/api/emails/oauth/outlook/callback`. Do not use local SQLite on serverless filesystems. Production currently has `EMAIL_TOKEN_ENCRYPTION_KEY` and `OAUTH_REDIRECT_BASE` set; Gmail/Outlook client credentials are not set, so provider buttons remain disabled until configured.
 4. **Known Product Constraints:**
    - Image-only scanned PDFs return a `ScannedPDFError` guidance message because OCR is not integrated.
-   - Scheduled automation does not run an in-process background worker thread; trigger `/api/automation/run` externally via cron / GitHub Actions with `X-Automation-Secret`.
-   - Browser E2E specs in `frontend/tests/` use Playwright and were intentionally not run per Phase 0–9 scope; backend integration/regression coverage (`77` tests in `backend/tests/`) plus ESLint + Vite production builds cover core behavior.
+   - Scheduled automation does not run an in-process background worker thread; trigger `/api/automation/run` and `/api/emails/sync-scheduled` externally via cron / GitHub Actions with `X-Automation-Secret`.
+   - Browser E2E specs in `frontend/tests/` use Playwright and were intentionally not rerun per project direction; backend integration/regression coverage (`91` tests in `backend/tests/`, including `test_lifecycle.py`) plus ESLint + Vite production builds cover core behavior.
+   - Live Gmail/Outlook OAuth connections remain untested until provider OAuth client credentials are configured; provider HTTP calls are mocked in tests.

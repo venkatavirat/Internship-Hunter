@@ -243,3 +243,28 @@ E2E OK
 - No real external application was submitted. No CAPTCHA/OTP/login/anti-bot control was bypassed.
 - No free cloud browser worker is claimed; GitHub Actions scheduling has not been observed running and remains dependent on repository secrets.
 - Gemini is the verified working AI provider. NVIDIA is wired but unusable with the currently configured key/models. LiteLLM remains optional and unverified.
+
+## 2026-12-17 — External Applications, Complete Tracker, Email Sync & Automation
+
+### Implemented
+
+- Read-only Gmail API and Microsoft Graph OAuth 2.0 connections with multiple accounts, one-time user-bound state, Fernet-encrypted token storage (`EMAIL_TOKEN_ENCRYPTION_KEY` required in production; gitignored local key fallback in development), token refresh/expiry, disconnect/revoke, and truthful provider/encryption readiness status.
+- Deterministic email classifier/extractor (no email content sent to AI) for confirmations, received acknowledgements, assessments, interviews/rescheduling, shortlists, offers, rejections, information requests and updates; job alerts/newsletters/promotions ignored. High-confidence auto-create/link with non-regressing status advancement; medium-confidence review queue with accept/dismiss/reassign/correction; low-confidence ignore; dedupe by provider message ID and Message-ID/content hash across accounts; linked email timelines.
+- Complete tracker: extended fields, 11 statuses plus legacy statuses, history events, table/Kanban views, search/status/company/source/date filters, sort, pagination, detail/edit/delete confirm, follow-ups/overdue, real DB statistics/conversion rates, CSV preview/validation/duplicate detection/import.
+- Scheduled email sync with incremental cursors, retry/rate-limit handling, duplicate-run locks, sync run history/errors/timestamps, per-user enable/frequency controls and manual sync; GitHub Actions external cron now calls both `/api/automation/run` and `/api/emails/sync-scheduled` with `X-Automation-Secret`.
+- Additive-only migrations: new tables `application_events`, `email_accounts`, `email_oauth_states`, `email_messages`, `email_sync_runs`; new columns on `applications` and `automation_settings`.
+
+### Verification
+
+- Backend: `cd backend && python -m compileall -q app tests && python -m pytest -q` → **91 passed** (83 existing + 8 lifecycle tests in `tests/test_lifecycle.py`).
+- Frontend: `cd frontend && npm run lint && npm run build` → lint clean, build succeeded (large-chunk advisory only).
+- Real DB migration check on a temporary copy only: `init_db()` × 3, `integrity_check=ok`, row counts unchanged (`job_listings=832`, `applications=3`, `users=3`, `match_results=45`, `profiles=4`, `resume_versions=0`, `saved_searches=0`), all new tables/columns present.
+- Production: commit `1ae32d2` pushed to `origin/main`; Vercel auto-deployed and was verified `Ready`. Added Production-only `EMAIL_TOKEN_ENCRYPTION_KEY` and `OAUTH_REDIRECT_BASE=https://internship-hunter-jet.vercel.app`, then redeployed (`dpl_8UE4WwkcZ6GSNagPc4uJWsKJ2By6`, Ready).
+- Production smoke: `/api/health` 200, `/api/auth/status` 200, `/api/jobs/suggestions?q=intern` 200 with existing job records, `/` 200, new bundle contains `Kanban`/`Import CSV`, and unauthenticated `/api/emails/overview`, `/api/emails/status`, `/api/emails/sync-scheduled`, `/api/applications/import` return 401 (live and auth-protected).
+
+### Limitations
+
+- Live Gmail/Outlook connection is blocked by missing OAuth client credentials (`GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET`, `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET`). Provider exchange/fetch/refresh/revoke and parsing are verified with deterministic mocks and synthetic emails, not real mailboxes.
+- Authenticated production queries to new tables and live PostgreSQL schema inspection were not performed; existing public job data and startup/routing were verified. No production user credentials were used.
+- Existing Playwright suite was not rerun; UI changes were verified by lint, production build, production bundle presence and API smoke, not a browser walkthrough.
+- No paid services added; no real external applications submitted.

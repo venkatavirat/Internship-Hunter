@@ -143,3 +143,31 @@ The repository contained no authoritative Feature 6 PRD/roadmap entry or additio
 - AI paths are implemented but no provider was live-tested in this run. Historical repository notes record Gemini success, failed NVIDIA credentials/models, and unverified LiteLLM; these are not current operational verification. See `PROJECT.md` for safe backend-only configuration guidance.
 - SQLite migration/legacy-schema tests and PostgreSQL URL/engine configuration tests run locally; a live PostgreSQL migration was not performed. Vercel/production protection and hosted scheduling were not tested.
 - No paid provider path, real application submission, deployment, CAPTCHA/OTP bypass, or authentication bypass was used.
+
+## 2026-12-17 — External Applications, Complete Application Tracker & Email Automation
+
+**Status: IMPLEMENTED; LOCAL + MOCKED-PROVIDER VERIFIED; PRODUCTION DEPLOYED; LIVE OAUTH BLOCKED BY CREDENTIALS.**
+
+### Fully implemented and verified (local/automated)
+
+- Email OAuth foundation: Gmail API and Microsoft Graph read-only scopes, one-time state, encrypted Fernet tokens, refresh/expiry and disconnect/revoke handling, truthful configuration/encryption status, user isolation, safe errors/logging.
+- Deterministic classifier/extractor: confirmations, received acknowledgements, assessments, interviews/rescheduling, shortlists, offers, rejections, information requests, other updates; job alerts/newsletters/promotions ignored; untrusted email bodies never sent to AI.
+- Sync/matching: high-confidence auto-create/link with non-regressing status advancement; medium-confidence review queue with accept/dismiss/reassign/correction; low-confidence ignore; dedupe by provider ID and Message-ID/content hash across accounts; email timeline linking.
+- Tracker: requested record fields, 11 statuses (+ legacy), status history events with source/timestamp, table and Kanban views, search/status/company/source/date filters, sorting, pagination, detail/edit/delete confirmation, CSV preview/validation/duplicate detection/import, follow-ups, real DB statistics and conversion rates.
+- Automation: scheduled email sync with incremental cursors, retry/rate-limit handling, duplicate-run locks, sync runs/errors/timestamps, per-user enable/frequency controls, manual sync, and GitHub Actions external cron call alongside discovery.
+- Additive migrations preserve existing data; real DB copy check showed unchanged row counts and `integrity_check=ok`.
+
+### Verification results
+
+- Backend: `python -m compileall -q app tests && python -m pytest -q` → **91 passed**.
+- Frontend: `npm run lint` → passed; `npm run build` → succeeded.
+- Integration: synthetic-email lifecycle tests cover connect state/callback boundary, confirmation → assessment → interview → offer timeline, older email non-regression, job-alert ignore, medium review accept/dismiss, duplicate and cross-account dedupe, disconnect preserving applications, tracker CRUD/history/filters/stats/follow-ups, CSV validation/preview/commit, provider payload parsing/rate limits, token refresh, and scheduled sync.
+- Production: Vercel deployment from commit `1ae32d2` is `Ready` at `https://internship-hunter-jet.vercel.app`; `/api/health` and `/api/auth/status` return `200`; existing job suggestions return `200`; new protected routes return `401` unauthenticated; production frontend bundle includes the new tracker features. `EMAIL_TOKEN_ENCRYPTION_KEY` and `OAUTH_REDIRECT_BASE` are set in Production.
+
+### Blocked / not production-tested / not implemented
+
+- **Blocked by credentials:** live Gmail and Outlook OAuth authorization, token exchange/refresh against provider servers, revocation, and real mailbox sync cannot be tested until OAuth client credentials and callback registration are supplied.
+- **Implemented but not production-tested:** authenticated production email sync/review/CSV/tracker mutations, live PostgreSQL schema inspection, and live provider API calls. Tests replace provider HTTP calls with deterministic mocks.
+- **Not implemented:** direct LinkedIn/Internshala/Wellfound/Indeed/Unstop/Naukri/company-portal history APIs (not publicly available without partner access; no scraping or ToS-violating automation added). CSV/manual/email import covers these sources. No AI-assisted extraction was added because deterministic parsing covered the required classification without sending email content to AI.
+- **Not rerun:** legacy Playwright suite (paused per project direction); no paid services introduced.
+
