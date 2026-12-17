@@ -166,6 +166,7 @@ export function useDashboardState(setTab) {
   const [apps, setApps] = useState([])
   const [appsLoading, setAppsLoading] = useState(false)
   const [appsErr, setAppsErr] = useState('')
+  const [appsMsg, setAppsMsg] = useState('')
   const [updatingAppId, setUpdatingAppId] = useState(null)
   const [pendingDeleteId, setPendingDeleteId] = useState(null)
   const appsLoadVersionRef = useRef(0)
@@ -202,6 +203,7 @@ export function useDashboardState(setTab) {
     setProfileErr('')
     setApps([])
     setAppsErr('')
+    setAppsMsg('')
     setMatchResults({})
     setMatchErrors({})
     setMatchLoadingIds({})
@@ -687,21 +689,27 @@ export function useDashboardState(setTab) {
     if (savingJobId === job.id) return
     setSavingJobId(job.id)
     setAppsErr('')
+    setAppsMsg('')
     try {
       const match = job.db_id ? matchResults[String(job.db_id)] : null
-      await api.createApplication({
+      const created = await api.createApplication({
         job_id: job.id,
         source: job.source,
         title: job.title,
         company: job.company,
         location: job.location || '',
         url: job.url || '',
-        status: 'saved',
+        status: 'interested',
         notes: '',
         job_description: job.description || '',
         match_score: match?.overall_score ?? null,
       })
       await loadApps({ silent: true })
+      setAppsMsg(
+        created?.duplicate_existing
+          ? 'This opportunity is already in your tracker; existing notes and status were preserved.'
+          : `Added "${job.title}" to your tracker.`,
+      )
       setTab('tracker')
     } catch (error) {
       handleApiError(error, setAppsErr)
@@ -739,22 +747,46 @@ export function useDashboardState(setTab) {
     if (!analysis) return
     const title = analysis.analysis?.role_title || 'Analyzed role'
     try {
-      await api.createApplication({
+      const created = await api.createApplication({
         job_id: '',
         source: 'manual-analysis',
         title,
         company: '',
         location: '',
         url: '',
-        status: 'saved',
+        status: 'interested',
         notes: `Verdict: ${analysis.suitability?.verdict || ''}`,
         job_description: jdText,
         match_score: analysis.suitability?.score ?? null,
       })
       await loadApps()
+      setAppsMsg(
+        created?.duplicate_existing
+          ? 'Matching application already existed in your tracker; existing notes and status were preserved.'
+          : `Saved "${title}" to your tracker.`,
+      )
       setTab('tracker')
     } catch (error) {
       handleApiError(error, setAnalyzeErr)
+    }
+  }
+
+  async function createManualApplication(payload) {
+    if (!requireSignedIn('Sign in to add applications to your tracker.')) return null
+    setAppsErr('')
+    setAppsMsg('')
+    try {
+      const created = await api.createApplication(payload)
+      await loadApps({ silent: true })
+      setAppsMsg(
+        created?.duplicate_existing
+          ? 'An application with this URL or company/role already exists; existing notes and status were preserved.'
+          : `Added "${created.title}" to your application tracker.`,
+      )
+      return created
+    } catch (error) {
+      handleApiError(error, setAppsErr)
+      return null
     }
   }
 
@@ -1119,7 +1151,7 @@ export function useDashboardState(setTab) {
     resumeVersionSaving, loadResumeVersions, saveResumeVersion, restoreResumeVersion,
     resumePreview, resumePreviewLoading, onPreviewResume, runFitFromResume,
     resumeCompareLeft, setResumeCompareLeft, resumeCompareRight, setResumeCompareRight, resumeCompare, resumeCompareLoading, compareSelectedVersions,
-    apps, setApps, appsLoading, appsErr, updatingAppId, loadApps, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
+    apps, setApps, appsLoading, appsErr, appsMsg, setAppsMsg, updatingAppId, loadApps, createManualApplication, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
     automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationErr, automationMsg,
     loadAutomation, onSaveAutomationSettings, onRunAutomation, onPauseAutomation, onResumeAutomation, onStopAutomation,
   }

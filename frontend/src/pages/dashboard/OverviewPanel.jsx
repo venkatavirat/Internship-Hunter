@@ -1,5 +1,6 @@
 import { Briefcase, ListChecks, MagnifyingGlass, Target, UserCircle } from '@phosphor-icons/react'
 import { AuthRequiredGate, PanelHeader } from '../../components/Ui.jsx'
+import { formatDate } from '../../lib/format.js'
 
 function profileCompleteness(profile) {
   const fields = [
@@ -22,8 +23,15 @@ export default function OverviewPanel({ state }) {
   } = state
   const scoreCount = Object.values(matchResults || {}).filter((match) => match?.overall_score !== undefined).length
   const completeness = profileCompleteness(profile)
-  const activeApps = (apps || []).filter((app) => !['rejected', 'failed'].includes(app.status)).length
+  const list = apps || []
+  const activeApps = list.filter((app) => !['rejected', 'withdrawn', 'failed'].includes(app.status)).length
+  const interviews = list.filter((app) => app.status === 'interview').length
+  const offers = list.filter((app) => app.status === 'offer').length
+  const submitted = list.filter((app) => ['applied', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn'].includes(app.status)).length
+  const responded = list.filter((app) => ['assessment', 'interview', 'offer', 'rejected'].includes(app.status)).length
+  const responseRate = submitted > 0 ? `${Math.round((responded / submitted) * 100)}%` : '—'
   const highMatches = Object.values(matchResults || {}).filter((match) => (match.overall_score || 0) >= 70).length
+  const recentApps = list.slice(0, 3)
 
   return (
     <section className="dashboard-panel overview-panel">
@@ -56,13 +64,13 @@ export default function OverviewPanel({ state }) {
           <span className="overview-stat-icon"><MagnifyingGlass size={20} aria-hidden="true" /></span>
           <span><strong>{jobs?.length || 0}</strong><small>Visible opportunities</small></span>
         </button>
-        <button className="stat overview-stat" type="button" onClick={() => setTab('analyze')}>
-          <span className="overview-stat-icon"><Target size={20} aria-hidden="true" /></span>
-          <span><strong>{scoreCount}</strong><small>Matches viewed</small></span>
-        </button>
         <button className="stat overview-stat" type="button" onClick={() => setTab('tracker')}>
           <span className="overview-stat-icon"><ListChecks size={20} aria-hidden="true" /></span>
-          <span><strong>{activeApps}</strong><small>Active applications</small></span>
+          <span><strong>{list.length}</strong><small>Total tracked ({activeApps} active)</small></span>
+        </button>
+        <button className="stat overview-stat" type="button" onClick={() => setTab('tracker')}>
+          <span className="overview-stat-icon"><Target size={20} aria-hidden="true" /></span>
+          <span><strong>{interviews} / {offers}</strong><small>Interviews / Offers</small></span>
         </button>
       </div>
 
@@ -82,7 +90,7 @@ export default function OverviewPanel({ state }) {
               <button className="btn btn-primary btn-sm" type="button" onClick={() => setTab('discover')}>Explore</button>
             </li>
             <li>
-              <span><strong>Applications</strong><small>{activeApps ? `${activeApps} active record${activeApps === 1 ? '' : 's'} need attention.` : 'Save a role to begin your tracker.'}</small></span>
+              <span><strong>Applications</strong><small>{activeApps ? `${activeApps} active record${activeApps === 1 ? '' : 's'} in your pipeline.` : 'Save a role to begin your tracker.'}</small></span>
               <button className="btn btn-secondary btn-sm" type="button" onClick={() => setTab('tracker')}>Open tracker</button>
             </li>
           </ul>
@@ -95,10 +103,21 @@ export default function OverviewPanel({ state }) {
           </div>
           <div className="overview-readiness">
             <div className="readiness-row"><span>AI provider</span><strong>{aiStatus?.label || 'Checking backend'}</strong></div>
-            <div className="readiness-row"><span>Strong matches viewed</span><strong>{highMatches}</strong></div>
-            <div className="readiness-row"><span>Tracked applications</span><strong>{apps?.length || 0}</strong></div>
-            <div className="readiness-row"><span>Visible listings</span><strong>{jobs?.length || 0}</strong></div>
+            <div className="readiness-row"><span>Matches viewed (≥70)</span><strong>{scoreCount} ({highMatches} strong)</strong></div>
+            <div className="readiness-row"><span>Response rate</span><strong>{responseRate}</strong></div>
+            <div className="readiness-row"><span>Active applications</span><strong>{activeApps}</strong></div>
           </div>
+          {recentApps.length > 0 && (
+            <div className="overview-recent-list">
+              <p className="caption-3 muted" style={{ marginTop: 12, marginBottom: 6 }}>Recent applications</p>
+              {recentApps.map((app) => (
+                <div className="readiness-row" key={app.id}>
+                  <span>{app.title}{app.company ? ` · ${app.company}` : ''}</span>
+                  <strong>{app.status.replaceAll('_', ' ')} · {formatDate(app.updated_at)}</strong>
+                </div>
+              ))}
+            </div>
+          )}
         </article>
       </div>
     </section>

@@ -2065,6 +2065,40 @@ tbody tr:last-child td {
   margin-top: 10px;
 }
 
+.tracker-add-card {
+  margin-bottom: 16px;
+}
+
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.tracker-dates-grid {
+  display: grid;
+  gap: 6px;
+  min-width: 145px;
+}
+
+.tracker-dates-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tracker-dates-grid input {
+  min-height: 32px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.overview-recent-list {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+}
+
 [data-reveal] {
   opacity: 0;
   transform: translateY(32px);

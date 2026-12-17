@@ -301,7 +301,19 @@ class OutreachResponse(BaseModel):
     warning: str = ""
 
 
-ApplicationStatus = Literal["saved", "applied", "interview", "offer", "rejected", "queued", "failed", "manual_review"]
+ApplicationStatus = Literal[
+    "interested",
+    "saved",
+    "queued",
+    "manual_review",
+    "applied",
+    "assessment",
+    "interview",
+    "offer",
+    "rejected",
+    "withdrawn",
+    "failed",
+]
 
 
 class ApplicationIn(BaseModel):
@@ -309,18 +321,24 @@ class ApplicationIn(BaseModel):
     company: str = Field(default="", max_length=300)
     location: str = Field(default="", max_length=200)
     url: str = Field(default="", max_length=2000)
-    status: ApplicationStatus = "saved"
+    status: ApplicationStatus = "interested"
     notes: str = Field(default="", max_length=10000)
     source: str = Field(default="", max_length=100)
     job_id: str = Field(default="", max_length=200)
     job_description: str = Field(default="", max_length=30000)
     match_score: int | None = Field(default=None, ge=0, le=100)
+    applied_date: str = Field(default="", max_length=32)
+    deadline_date: str = Field(default="", max_length=32)
+    follow_up_date: str = Field(default="", max_length=32)
 
 
 class ApplicationPatch(BaseModel):
     status: ApplicationStatus | None = None
     notes: str | None = Field(default=None, max_length=10000)
     match_score: int | None = Field(default=None, ge=0, le=100)
+    applied_date: str | None = Field(default=None, max_length=32)
+    deadline_date: str | None = Field(default=None, max_length=32)
+    follow_up_date: str | None = Field(default=None, max_length=32)
 
 
 class ApplicationUpdate(BaseModel):
@@ -331,6 +349,9 @@ class ApplicationUpdate(BaseModel):
     status: ApplicationStatus | None = None
     notes: str | None = Field(default=None, max_length=10000)
     match_score: int | None = Field(default=None, ge=0, le=100)
+    applied_date: str | None = Field(default=None, max_length=32)
+    deadline_date: str | None = Field(default=None, max_length=32)
+    follow_up_date: str | None = Field(default=None, max_length=32)
 
 
 class ApplicationOut(ApplicationIn):
@@ -338,7 +359,23 @@ class ApplicationOut(ApplicationIn):
     created_at: datetime | None = None
     updated_at: datetime | None = None
     worker_note: str = ""
+    duplicate_existing: bool = False
     model_config = {"from_attributes": True}
+
+
+class ApplicationStatsOut(BaseModel):
+    total: int = 0
+    active: int = 0
+    interested: int = 0
+    applied: int = 0
+    assessment: int = 0
+    interviews: int = 0
+    offers: int = 0
+    rejected: int = 0
+    withdrawn: int = 0
+    submitted_total: int = 0
+    responded_total: int = 0
+    response_rate: float = 0.0
 
 
 class JobMatchComponentOut(BaseModel):

@@ -96,10 +96,13 @@ class Application(Base):
     company: Mapped[str] = mapped_column(String(300), default="")
     location: Mapped[str] = mapped_column(String(200), default="")
     url: Mapped[str] = mapped_column(Text, default="")
-    status: Mapped[str] = mapped_column(String(50), default="saved")  # saved/applied/interview/offer/rejected/queued/failed/manual_review
+    status: Mapped[str] = mapped_column(String(50), default="saved")  # interested/saved/applied/assessment/interview/offer/rejected/withdrawn/queued/failed/manual_review
     notes: Mapped[str] = mapped_column(Text, default="")
     job_description: Mapped[str] = mapped_column(Text, default="")
     match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_date: Mapped[str] = mapped_column(String(32), default="")
+    deadline_date: Mapped[str] = mapped_column(String(32), default="")
+    follow_up_date: Mapped[str] = mapped_column(String(32), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

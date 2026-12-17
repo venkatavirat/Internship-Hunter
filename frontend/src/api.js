@@ -126,7 +126,15 @@ export const api = {
   createResumeVersion: (payload) => request('/resume/versions', { method: 'POST', body: JSON.stringify(payload) }),
   compareResumeVersions: (leftId, rightId) => request(`/resume/versions/compare?left_id=${encodeURIComponent(leftId)}&right_id=${encodeURIComponent(rightId)}`),
   previewResume: (payload) => request('/resume/preview', { method: 'POST', body: JSON.stringify(payload) }),
-  listApplications: () => request('/applications'),
+  listApplications: (opts = {}) => {
+    const params = new URLSearchParams();
+    if (opts.q) params.set('q', opts.q);
+    if (opts.status) params.set('status', opts.status);
+    if (opts.sort) params.set('sort', opts.sort);
+    const qs = params.toString();
+    return request(qs ? `/applications?${qs}` : '/applications');
+  },
+  applicationStats: () => request('/applications/stats'),
   createApplication: (payload) => request('/applications', { method: 'POST', body: JSON.stringify(payload) }),
   updateApplication: (id, payload) => request(`/applications/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteApplication: (id) => request(`/applications/${id}`, { method: 'DELETE' }),

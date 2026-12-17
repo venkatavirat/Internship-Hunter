@@ -1967,3 +1967,124 @@ def test_phase5_resume_preview_version_restore_and_skill_diff_isolation():
     assert restored.json()["resume_text"] == "Alice\nSkills\nPython"
     assert bob.get(f"/api/resume/versions/{v1['id']}").status_code == 404
     assert bob.get(f"/api/resume/versions/compare?left_id={v1['id']}&right_id={v2['id']}").status_code == 404
+
+
+def test_phase6_application_workflow_dates_duplicates_stats_and_migration():
+    from sqlalchemy import create_engine, inspect
+
+    # 1. Additive migration on legacy applications table without date columns
+    legacy_engine = create_engine("sqlite:///:memory:")
+    with legacy_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE applications (id INTEGER PRIMARY KEY, user_id INTEGER, title VARCHAR(300), status VARCHAR(50))"
+        )
+    db_module._ensure_application_columns(legacy_engine)
+    cols = {c["name"] for c in inspect(legacy_engine).get_columns("applications")}
+    assert {"applied_date", "deadline_date", "follow_up_date"}.issubset(cols)
+
+    # 2. Isolated user tests full workflow
+    alice = TestClient(app)
+    bob = TestClient(app)
+    _register_or_login(alice, "alice-p6@example.test", "alice-pass-123")
+    _register_or_login(bob, "bob-p6@example.test", "bob-pass-123")
+
+    # Invalid calendar date rejected
+    bad_date = alice.post(
+        "/api/applications",
+        json={"title": "Bad Date Role", "deadline_date": "12-31-2026"},
+    )
+    assert bad_date.status_code == 422
+
+    # Create manual application in Interested stage
+    a1 = alice.post(
+        "/api/applications",
+        json={
+            "title": "Platform Intern",
+            "company": "AlphaTech",
+            "location": "Remote",
+            "url": "https://alphatech.example/jobs/101?utm_source=remotive",
+            "status": "interested",
+            "deadline_date": "2026-12-30",
+            "follow_up_date": "2026-12-22",
+            "notes": "Strong match for FastAPI",
+            "match_score": 88,
+        },
+    )
+    assert a1.status_code == 200
+    d1 = a1.json()
+    assert d1["status"] == "interested"
+    assert d1["url"] == "https://alphatech.example/jobs/101"
+    assert d1["duplicate_existing"] is False
+
+    # Re-saving same URL with tracking query param preserves user's notes and status
+    dup = alice.post(
+        "/api/applications",
+        json={
+            "title": "Platform Intern",
+            "company": "AlphaTech",
+            "url": "https://alphatech.example/jobs/101/?utm_medium=web",
+            "status": "saved",
+            "notes": "Should NOT overwrite existing notes",
+        },
+    )
+    assert dup.status_code == 200
+    dd = dup.json()
+    assert dd["id"] == d1["id"]
+    assert dd["duplicate_existing"] is True
+    assert dd["notes"] == "Strong match for FastAPI"
+    assert dd["status"] == "interested"
+
+    # Transition through workflow stages; moving to applied auto-populates applied_date
+    for stage in ("applied", "assessment", "interview", "offer"):
+        upd = alice.patch(f"/api/applications/{d1['id']}", json={"status": stage})
+        assert upd.status_code == 200
+        assert upd.json()["status"] == stage
+        if stage == "applied":
+            assert len(upd.json()["applied_date"]) == 10
+
+    # Second & third applications for filtering, sorting, and response-rate stats
+    a2 = alice.post(
+        "/api/applications",
+        json={
+            "title": "Backend Intern",
+            "company": "BetaLabs",
+            "status": "applied",
+            "applied_date": "2026-12-10",
+            "deadline_date": "2026-12-20",
+            "match_score": 70,
+        },
+    ).json()
+    a3 = alice.post(
+        "/api/applications",
+        json={
+            "title": "Data Intern",
+            "company": "GammaCorp",
+            "status": "withdrawn",
+            "match_score": 60,
+        },
+    ).json()
+
+    # Filter & sort checks
+    listed_deadlines = alice.get("/api/applications", params={"sort": "deadline_asc"}).json()
+    assert listed_deadlines[0]["id"] == a2["id"]
+    listed_match = alice.get("/api/applications", params={"sort": "match_desc"}).json()
+    assert listed_match[0]["id"] == d1["id"]
+    listed_search = alice.get("/api/applications", params={"q": "AlphaTech"}).json()
+    assert len(listed_search) == 1 and listed_search[0]["id"] == d1["id"]
+    listed_withdrawn = alice.get("/api/applications", params={"status": "withdrawn"}).json()
+    assert len(listed_withdrawn) == 1 and listed_withdrawn[0]["id"] == a3["id"]
+
+    # Stats check: 3 total, 2 active (offer + applied; withdrawn is inactive), 1 offer, 3 submitted, 1 responded (offer)
+    stats = alice.get("/api/applications/stats").json()
+    assert stats["total"] == 3
+    assert stats["active"] == 2
+    assert stats["offers"] == 1
+    assert stats["withdrawn"] == 1
+    assert stats["submitted_total"] == 3
+    assert stats["responded_total"] == 1
+    assert stats["response_rate"] == 33.3
+
+    # Bob's stats remain isolated at zero
+    bob_stats = bob.get("/api/applications/stats").json()
+    assert bob_stats["total"] == 0
+    assert bob_stats["response_rate"] == 0.0

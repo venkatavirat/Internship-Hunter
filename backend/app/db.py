@@ -239,6 +239,20 @@ def _ensure_user_ownership_columns(target_engine=None) -> None:
         inspector = inspect(target_engine)
 
 
+def _ensure_application_columns(target_engine=None) -> None:
+    """Additive date columns for Phase 6 Application Tracker on SQLite and PostgreSQL."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    if not inspector.has_table("applications"):
+        return
+    cols = {c["name"] for c in inspector.get_columns("applications")}
+    for col_name in ("applied_date", "deadline_date", "follow_up_date"):
+        if col_name in cols:
+            continue
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql(f"ALTER TABLE applications ADD COLUMN {col_name} VARCHAR(32) DEFAULT ''")
+
+
 def init_db() -> None:
     if not get_settings().db_auto_create:
         return
@@ -248,6 +262,7 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
     _ensure_user_ownership_columns()
+    _ensure_application_columns()
     _ensure_match_result_schema()
     # Seed local-dev/demo users and attach legacy orphan data only when explicitly enabled.
     try:
