@@ -6,7 +6,7 @@ A free-first web app that helps students discover internships, analyze job descr
 
 ## Current state
 
-The project contains six feature areas and has passed a consolidated local verification run. The current evidence and acceptance statuses are in `FEATURE_ACCEPTANCE.md` and `PROJECT_STATUS.md`.
+The project contains six feature areas and has passed a consolidated local verification run. The current evidence and acceptance statuses are in `FEATURE_ACCEPTANCE.md` and `docs/PROJECT_STATUS.md`.
 
 - Backend: FastAPI + SQLAlchemy; SQLite for local development. PostgreSQL URL normalization and engine configuration are tested, but a live PostgreSQL migration was not performed in the current acceptance run.
 - Frontend: React + Vite with BrowserRouter routes `/`, `/app`, `/privacy`, `/terms`, and a custom 404.
