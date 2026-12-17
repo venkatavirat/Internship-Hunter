@@ -1,12 +1,14 @@
+import hashlib
+import logging
+import re
 from datetime import datetime, timezone
 from html import unescape
-import hashlib
-import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
+logger = logging.getLogger(__name__)
 USER_AGENT = "InternshipHunter/2.0 (+https://github.com/venkatavirat/Internship-Hunter)"
 
 COUNTRY_HINTS = {
@@ -33,16 +35,45 @@ def clean_text(value: Any) -> str:
 
 
 def normalize_url(value: str) -> str:
-    if not value:
+    raw = (value or "").strip()
+    if not raw:
         return ""
-    parts = urlsplit(value.strip())
-    query = [
-        (key, item)
-        for key, item in parse_qsl(parts.query, keep_blank_values=True)
-        if not key.lower().startswith("utm_")
-        and key.lower() not in {"ref", "fbclid", "gclid"}
-    ]
-    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), urlencode(query), ""))
+    try:
+        parts = urlsplit(raw)
+        query = [
+            (key, item)
+            for key, item in parse_qsl(parts.query, keep_blank_values=True)
+            if not key.lower().startswith("utm_")
+            and key.lower() not in {"ref", "fbclid", "gclid"}
+        ]
+        return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), urlencode(query), ""))
+    except ValueError:
+        return raw
+
+
+def safe_normalize_items(
+    items: list[Any],
+    normalizer: Callable[[dict[str, Any]], dict[str, Any] | None],
+    source_name: str,
+) -> list[dict[str, Any]]:
+    """Normalize valid source items while isolating individual malformed entries."""
+    normalized: list[dict[str, Any]] = []
+    skipped = 0
+    for item in items:
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+        try:
+            job = normalizer(item)
+        except Exception as exc:
+            skipped += 1
+            logger.warning("Skipping malformed %s job item (%s)", source_name, type(exc).__name__)
+            continue
+        if job is not None:
+            normalized.append(job)
+    if skipped:
+        logger.debug("%s skipped %d malformed/empty item(s)", source_name, skipped)
+    return normalized
 
 
 def id_for(source: str, *parts: str) -> str:
@@ -134,7 +165,7 @@ def parse_posted_at(value: Any) -> str:
 
 def salary_text(*values: Any) -> str:
     for value in values:
-        if value is None:
+        if value is None or isinstance(value, bool):
             continue
         if isinstance(value, (int, float)) and value > 0:
             return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
@@ -146,7 +177,7 @@ def salary_text(*values: Any) -> str:
 
 def format_salary_range(min_val: Any = None, max_val: Any = None, currency: Any = None) -> str:
     def _num(val: Any) -> str:
-        if val is None or val == "":
+        if val is None or val == "" or isinstance(val, bool):
             return ""
         if isinstance(val, (int, float)):
             if val <= 0:

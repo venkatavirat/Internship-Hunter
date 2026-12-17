@@ -14,6 +14,7 @@ from .common import (
     infer_work_mode,
     normalize_url,
     parse_posted_at,
+    safe_normalize_items,
 )
 
 ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
@@ -30,7 +31,8 @@ def normalize_arbeitnow(item: dict[str, Any]) -> dict[str, Any] | None:
     remote = bool(item.get("remote"))
     if remote and not location:
         location = "Remote"
-    tags = [clean_text(tag) for tag in (item.get("tags") or []) if clean_text(tag)][:12]
+    raw_tags = item.get("tags")
+    tags = [clean_text(tag) for tag in raw_tags if clean_text(tag)][:12] if isinstance(raw_tags, list) else []
     job_types = item.get("job_types")
     job_type = clean_text(job_types[0]) if isinstance(job_types, list) and job_types else ""
     return {
@@ -70,7 +72,7 @@ class ArbeitnowSource:
             if not isinstance(items, list):
                 warnings.append("Arbeitnow returned an unexpected job list; saved listings are still available.")
                 break
-            jobs.extend(job for item in items if isinstance(item, dict) if (job := normalize_arbeitnow(item)))
+            jobs.extend(safe_normalize_items(items, normalize_arbeitnow, "Arbeitnow"))
             links = data.get("links") or {}
             if not isinstance(links, dict) or not links.get("next"):
                 break

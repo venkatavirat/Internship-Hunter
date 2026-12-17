@@ -15,6 +15,7 @@ from .common import (
     infer_work_mode,
     normalize_url,
     parse_posted_at,
+    safe_normalize_items,
 )
 
 JOBICY_URL = "https://jobicy.com/api/jobs"
@@ -82,7 +83,7 @@ class JobicySource:
             if not isinstance(items, list):
                 warnings.append("Jobicy returned an unexpected job list; saved listings are still available.")
                 break
-            jobs.extend(job for item in items if isinstance(item, dict) if (job := normalize_jobicy(item)))
+            jobs.extend(safe_normalize_items(items, normalize_jobicy, "Jobicy"))
             cursor = str(data.get("nextCursor") or "")
             if not cursor:
                 break

@@ -2304,3 +2304,182 @@ def test_phase7_automation_queue_schedule_fallback_and_isolation(monkeypatch):
     assert stopped["emergency_stop"] is True and stopped["enabled"] is False
     stopped_run = alice.post("/api/automation/run", json={"query": "python", "limit": 5}).json()["run"]
     assert stopped_run["status"] == "stopped"
+
+
+def test_discover_reliability_cache_expiry_concurrency_malformed_and_recovery(monkeypatch):
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+    import httpx
+    from app.db import SessionLocal
+    from app.models.db_models import JobSourceState
+    from app.routers import jobs as jobs_router
+    from app.services import job_service
+    from app.services.job_sources.base import SourceSearchResult, SourceStatus
+    from app.services.job_sources.common import normalize_url, safe_normalize_items
+    from app.services.job_sources.remotive import normalize_remotive
+
+    anon = TestClient(app)
+
+    # 1. Malformed URLs and malformed individual job items never crash normalization
+    assert normalize_url("https://[malformed/intern?utm_source=x") == "https://[malformed/intern?utm_source=x"
+    normalized_batch = safe_normalize_items(
+        [
+            "not-a-dict",
+            {"title": "Valid Bad-Tags Intern", "url": "https://example.com/bad-tags", "tags": 12345, "company_name": "SafeOrg"},
+            {"title": "", "url": "https://example.com/missing-title"},
+        ],
+        normalize_remotive,
+        "Remotive",
+    )
+    assert len(normalized_batch) == 1
+    assert normalized_batch[0]["title"] == "Valid Bad-Tags Intern"
+    assert normalized_batch[0]["tags"] == []
+
+    # 2. Oversized URLs and concurrent duplicate _upsert_jobs batches resolve without IntegrityError
+    long_url = "https://tracker.example.com/jobs/" + ("a" * 350)
+    oversized_job = {
+        "external_id": "id-" + ("x" * 260),
+        "source": "remotive",
+        "title": "Long Field Intern rec500fix",
+        "company": "ScaleCo",
+        "location": "Remote, " + ("Country, " * 30),
+        "country": "United States",
+        "work_mode": "remote",
+        "url": long_url,
+        "application_url": long_url,
+        "description": "Python FastAPI role rec500fix",
+        "tags": ["python", "fastapi"],
+        "required_skills": ["python"],
+        "salary_text": "S" * 340,
+        "posted_at": "2026-12-17",
+        "job_type": "internship",
+        "category": "internship",
+    }
+    key = job_service.job_dedupe_key("remotive", "Long Field Intern rec500fix", "ScaleCo", long_url)
+    assert len(key) <= 300
+
+    with SessionLocal() as db1, SessionLocal() as db2:
+        c1, _ = job_service._upsert_jobs(db1, [oversized_job, dict(oversized_job)])
+        db1.commit()
+        c2, _ = job_service._upsert_jobs(db2, [dict(oversized_job)])
+        db2.commit()
+        assert c1 == 1 and c2 == 0
+
+    # Clear JobSourceState before adapter lifecycle tests
+    with SessionLocal() as db:
+        db.query(JobSourceState).delete()
+        db.commit()
+
+    calls = {"healthy": 0, "flaky": 0}
+    long_location_job = {
+        "external_id": "rec-h1",
+        "source": "remotive",
+        "title": "Backend Intern 100% Remote rec500fix",
+        "company": "HealthyCloud",
+        "location": "Remote",
+        "country": "United States",
+        "work_mode": "remote",
+        "url": "https://healthycloud.example/jobs/1",
+        "application_url": "https://healthycloud.example/jobs/1",
+        "description": "Work on APIs with 100% Python coverage.",
+        "tags": ["python"],
+        "required_skills": ["python"],
+        "salary_text": "",
+        "posted_at": "2026-12-16",
+        "job_type": "internship",
+        "category": "internship",
+    }
+
+    class HealthyAdapter:
+        name = "remotive"
+        refresh_after_seconds = 3600
+
+        async def search(self, client, params):
+            calls["healthy"] += 1
+            await asyncio.sleep(0.02)
+            return SourceSearchResult(
+                jobs=[dict(long_location_job)],
+                status=SourceStatus("remotive", "available", 1, "2026-12-17T00:00:00+00:00"),
+            )
+
+    class TimeoutAdapter:
+        name = "arbeitnow"
+        refresh_after_seconds = 3600
+
+        async def search(self, client, params):
+            calls["flaky"] += 1
+            return SourceSearchResult(
+                status=SourceStatus("arbeitnow", "unavailable", 0, "2026-12-17T00:00:00+00:00", "Arbeitnow timed out; saved listings are still available."),
+            )
+
+    class CrashingAdapter:
+        name = "jobicy"
+        refresh_after_seconds = 3600
+
+        async def search(self, client, params):
+            raise httpx.ReadTimeout("simulated timeout")
+
+    monkeypatch.setattr(job_service, "SOURCES", [HealthyAdapter(), TimeoutAdapter(), CrashingAdapter()])
+
+    # 3. Initial public discovery: partial/failed sources do not crash healthy results
+    r1 = anon.get("/api/jobs/search", params={"q": "rec500fix", "limit": 2, "page": 1})
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["total"] == 2  # HealthyCloud + ScaleCo
+    assert d1["count"] == 2
+    assert any(st["source"] == "remotive" and st["status"] == "available" for st in d1["source_statuses"])
+    assert any(st["source"] == "arbeitnow" and st["status"] == "unavailable" for st in d1["source_statuses"])
+    assert any(st["source"] == "jobicy" and st["status"] == "unavailable" for st in d1["source_statuses"])
+
+    # 4. Immediate repeated request hits cache (and respects unavailable cooldown without HTTP 500)
+    r2 = anon.get("/api/jobs/search", params={"q": "100% rec500fix", "limit": 2, "page": 1})
+    assert r2.status_code == 200
+    assert r2.json()["total"] == 1
+    assert calls["healthy"] == 1
+    assert calls["flaky"] == 1
+
+    # 5. Simulate cache expiration (>2h later) & verify clean refresh + pagination + empty query
+    with SessionLocal() as db:
+        for st in db.query(JobSourceState).all():
+            st.last_attempt_at = datetime.now(timezone.utc) - timedelta(hours=3)
+            db.add(st)
+        db.commit()
+
+    r3 = anon.get("/api/jobs/search", params={"q": "rec500fix", "limit": 1, "page": 2, "sort": "company"})
+    assert r3.status_code == 200
+    assert r3.json()["total"] == 2 and r3.json()["count"] == 1
+    assert calls["healthy"] == 2
+
+    empty_res = anon.get("/api/jobs/search", params={"q": "definitelynotfoundxyz9876", "discover": "false"})
+    assert empty_res.status_code == 200
+    assert empty_res.json()["total"] == 0 and empty_res.json()["results"] == []
+
+    # 6. All sources unavailable degrades cleanly without fabricating jobs
+    class BrokenAdapter:
+        def __init__(self, name):
+            self.name = name
+            self.refresh_after_seconds = 3600
+
+        async def search(self, client, params):
+            return SourceSearchResult(
+                status=SourceStatus(self.name, "unavailable", 0, "2026-12-17T00:00:00+00:00", f"{self.name} rate-limited (429)."),
+            )
+
+    with SessionLocal() as db:
+        db.query(JobSourceState).delete()
+        db.commit()
+    monkeypatch.setattr(job_service, "SOURCES", [BrokenAdapter("remotive"), BrokenAdapter("arbeitnow"), BrokenAdapter("jobicy")])
+    all_down = anon.get("/api/jobs/search", params={"q": "rec500fix", "limit": 5})
+    assert all_down.status_code == 200
+    assert all(st["status"] == "unavailable" for st in all_down.json()["source_statuses"])
+    assert all_down.json()["total"] == 2  # still serves real previously saved listings
+
+    # 7. Unexpected exception inside discover_and_store_jobs_with_status falls back cleanly instead of HTTP 500
+    async def boom_discover(*args, **kwargs):
+        raise RuntimeError("unexpected live discovery crash")
+
+    monkeypatch.setattr(jobs_router, "discover_and_store_jobs_with_status", boom_discover)
+    recovered = anon.get("/api/jobs/search", params={"q": "rec500fix", "limit": 5})
+    assert recovered.status_code == 200
+    assert recovered.json()["total"] == 2
+    assert any("RuntimeError" in w for w in recovered.json()["warnings"])

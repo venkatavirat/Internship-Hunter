@@ -1,11 +1,14 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+import hashlib
 import logging
 import re
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 from sqlalchemy import and_, case, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models.db_models import JobListing, JobSourceState, utcnow
@@ -15,6 +18,22 @@ from .job_sources.common import normalize_url, query_matches
 
 logger = logging.getLogger(__name__)
 USER_AGENT = "InternshipHunter/2.0 (+https://github.com/venkatavirat/Internship-Hunter)"
+UNAVAILABLE_RETRY_SECONDS = 60
+_DISCOVERY_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+
+
+def _get_discovery_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _DISCOVERY_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _DISCOVERY_LOCKS[loop] = lock
+    return lock
+
+
+def _like_pattern(term: str) -> str:
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 def _norm(text: str) -> str:
@@ -28,8 +47,12 @@ def _normalize_url(url: str) -> str:
 def job_dedupe_key(source: str, title: str, company: str, url: str) -> str:
     normalized_url = normalize_url(url)
     if normalized_url:
-        return f"url::{normalized_url.casefold()}"
-    return f"tc::{_norm(title)}::{_norm(company)}::{_norm(source)}"
+        raw = f"url::{normalized_url.casefold()}"
+    else:
+        raw = f"tc::{_norm(title)}::{_norm(company)}::{_norm(source)}"
+    if len(raw) <= 295:
+        return raw
+    return f"urlh::{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
 
 def _job_to_out(job: JobListing, freshness: str = "previously_stored") -> JobOut:
@@ -152,63 +175,95 @@ async def _fetch_normalized_with_status(
         adapter.name: JobSourceStatusOut(source=adapter.name, status="not_requested")
         for adapter in SOURCES
     }
-    results_to_fetch = []
     now = utcnow()
+    warnings: list[str] = []
 
-    for adapter in selected_sources:
-        state = db.get(JobSourceState, adapter.name) if db is not None else None
-        age = _source_age_seconds(state.last_attempt_at, now) if state else None
-        if (
-            db is not None
-            and state is not None
-            and state.status in {"available", "partial"}
-            and age is not None
-            and age < adapter.refresh_after_seconds
-        ):
-            previous = _status_from_state(adapter.name, state, cached=True)
-            source_statuses[adapter.name] = previous
-            continue
-        results_to_fetch.append(adapter)
+    def _plan_sources() -> list[Any]:
+        to_fetch = []
+        for adapter in selected_sources:
+            state = db.get(JobSourceState, adapter.name) if db is not None else None
+            age = _source_age_seconds(state.last_attempt_at, now) if state else None
+            if (
+                db is not None
+                and state is not None
+                and age is not None
+                and (
+                    (state.status in {"available", "partial"} and age < adapter.refresh_after_seconds)
+                    or (state.status == "unavailable" and age < UNAVAILABLE_RETRY_SECONDS)
+                )
+            ):
+                cached_flag = state.status in {"available", "partial"}
+                previous = _status_from_state(adapter.name, state, cached=cached_flag)
+                source_statuses[adapter.name] = previous
+                if state.status == "unavailable" and state.warning:
+                    warnings.append(state.warning)
+                continue
+            to_fetch.append(adapter)
+        return to_fetch
 
     fetched_jobs: list[dict[str, Any]] = []
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0),
-        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-    ) as client:
-        results = await asyncio.gather(
-            *(_search_source(adapter, client, params) for adapter in results_to_fetch)
-        )
+    results_to_fetch: list[Any] = []
+    results: list[SourceSearchResult] = []
 
-    warnings: list[str] = []
-    fresh_dedupe_keys: set[str] = set()
-    for adapter, result in zip(results_to_fetch, results):
-        status = result.status
-        if status is None:
-            continue
-        source_statuses[adapter.name] = JobSourceStatusOut(
-            source=status.source,
-            status=status.status,
-            result_count=status.result_count,
-            checked_at=status.checked_at,
-            warning=status.warning,
-        )
-        if status.warning:
-            warnings.append(status.warning)
-        if status.status in {"available", "partial"}:
-            fetched_jobs.extend(result.jobs)
+    async def _run_fetches(adapters_to_fetch: list[Any]) -> None:
+        nonlocal results
+        if not adapters_to_fetch:
+            results = []
+            return
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0),
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        ) as client:
+            results = list(
+                await asyncio.gather(
+                    *(_search_source(adapter, client, params) for adapter in adapters_to_fetch)
+                )
+            )
 
-        if db is not None:
-            state = db.get(JobSourceState, adapter.name)
-            if state is None:
-                state = JobSourceState(source=adapter.name)
-            state.last_attempt_at = now
-            state.status = status.status
-            state.result_count = status.result_count
-            state.warning = status.warning[:1000]
+    if db is not None:
+        async with _get_discovery_lock():
+            now = utcnow()
+            results_to_fetch = _plan_sources()
+            # Release any read transaction/connection back to the pool before slow external HTTP awaits.
+            if not db.new and not db.dirty and not db.deleted:
+                db.rollback()
+            await _run_fetches(results_to_fetch)
+            for adapter, result in zip(results_to_fetch, results):
+                status = result.status
+                if status is None:
+                    continue
+                source_statuses[adapter.name] = JobSourceStatusOut(
+                    source=status.source,
+                    status=status.status,
+                    result_count=status.result_count,
+                    checked_at=status.checked_at,
+                    warning=status.warning,
+                )
+                if status.warning:
+                    warnings.append(status.warning)
+                if status.status in {"available", "partial"}:
+                    fetched_jobs.extend(result.jobs)
+                _upsert_source_state(db, adapter.name, status, now)
+    else:
+        results_to_fetch = _plan_sources()
+        await _run_fetches(results_to_fetch)
+        for adapter, result in zip(results_to_fetch, results):
+            status = result.status
+            if status is None:
+                continue
+            source_statuses[adapter.name] = JobSourceStatusOut(
+                source=status.source,
+                status=status.status,
+                result_count=status.result_count,
+                checked_at=status.checked_at,
+                warning=status.warning,
+            )
+            if status.warning:
+                warnings.append(status.warning)
             if status.status in {"available", "partial"}:
-                state.last_success_at = now
-            db.add(state)
+                fetched_jobs.extend(result.jobs)
 
+    fresh_dedupe_keys: set[str] = set()
     deduped: list[dict[str, Any]] = []
     seen: set[str] = set()
     seen_tc: set[tuple[str, str]] = set()
@@ -237,6 +292,32 @@ async def _fetch_normalized_with_status(
         [source_statuses[adapter.name] for adapter in SOURCES],
         fresh_dedupe_keys,
     )
+
+
+def _upsert_source_state(db: Session, source_name: str, status: SourceStatus, now: datetime) -> None:
+    def _apply(row: JobSourceState) -> None:
+        row.last_attempt_at = now
+        row.status = str(status.status or "unknown")[:30]
+        row.result_count = int(status.result_count or 0)
+        row.warning = str(status.warning or "")[:1000]
+        if row.status in {"available", "partial"}:
+            row.last_success_at = now
+
+    state = db.get(JobSourceState, source_name)
+    if state is not None:
+        _apply(state)
+        db.add(state)
+        return
+    try:
+        with db.begin_nested():
+            row = JobSourceState(source=source_name[:100])
+            _apply(row)
+            db.add(row)
+    except IntegrityError:
+        existing = db.get(JobSourceState, source_name)
+        if existing is not None:
+            _apply(existing)
+            db.add(existing)
 
 
 async def _fetch_normalized(*, query: str, limit: int) -> tuple[list[dict[str, Any]], list[str]]:
@@ -281,63 +362,69 @@ async def search_jobs(query: str, *, limit: int = 20) -> list[JobOut]:
     return results
 
 
+def _update_listing_fields(target: JobListing, job: dict[str, Any], now: datetime) -> None:
+    target.title = str(job.get("title") or target.title or "")[:300]
+    target.company = str(job.get("company") or target.company or "")[:300]
+    target.location = str(job.get("location") or target.location or "")[:200]
+    target.country = str(job.get("country") or target.country or "")[:120]
+    target.work_mode = str(job.get("work_mode") or target.work_mode or "unknown")[:40]
+    target.url = str(job.get("url") or target.url or "")
+    target.application_url = str(job.get("application_url") or target.application_url or target.url or "")
+    target.description = str(job.get("description") or target.description or "")
+    tags = job.get("tags") or []
+    skills = job.get("required_skills") or []
+    target.tags = (",".join(str(t) for t in tags) if isinstance(tags, list) else str(tags))[:2000]
+    target.required_skills = (",".join(str(s) for s in skills) if isinstance(skills, list) else str(skills))[:2000]
+    target.salary_text = str(job.get("salary_text") or target.salary_text or "")[:300]
+    target.posted_at = str(job.get("posted_at") or target.posted_at or "")[:100]
+    target.job_type = str(job.get("job_type") or target.job_type or "")[:100]
+    target.category = str(job.get("category") or target.category or "")[:100]
+    target.last_seen_at = now
+    target.is_expired = False
+    target.expires_at = None
+
+
 def _upsert_jobs(db: Session, fetched: list[dict[str, Any]]) -> tuple[int, set[str]]:
     now = utcnow()
     created = 0
     fresh_keys: set[str] = set()
+    unique_by_key: dict[str, dict[str, Any]] = {}
     for job in fetched:
         key = str(job.get("dedupe_key") or job_dedupe_key(
             str(job.get("source") or ""),
             str(job.get("title") or ""),
             str(job.get("company") or ""),
             str(job.get("url") or ""),
-        ))
+        ))[:300]
+        if key not in unique_by_key:
+            unique_by_key[key] = job
+
+    for key, job in unique_by_key.items():
         fresh_keys.add(key)
         existing = db.query(JobListing).filter(JobListing.dedupe_key == key).first()
         if existing:
-            existing.title = job.get("title") or existing.title
-            existing.company = job.get("company") or existing.company
-            existing.location = job.get("location") or existing.location
-            existing.country = job.get("country") or existing.country
-            existing.work_mode = job.get("work_mode") or existing.work_mode
-            existing.url = job.get("url") or existing.url
-            existing.application_url = job.get("application_url") or existing.application_url or existing.url
-            existing.description = job.get("description") or existing.description
-            existing.tags = ",".join(job.get("tags") or [])[:2000]
-            existing.required_skills = ",".join(job.get("required_skills") or [])[:2000]
-            existing.salary_text = job.get("salary_text") or existing.salary_text
-            existing.posted_at = job.get("posted_at") or existing.posted_at
-            existing.job_type = job.get("job_type") or existing.job_type
-            existing.category = job.get("category") or existing.category
-            existing.last_seen_at = now
-            existing.is_expired = False
-            existing.expires_at = None
+            _update_listing_fields(existing, job, now)
             db.add(existing)
         else:
-            db.add(JobListing(
-                dedupe_key=key,
-                external_id=str(job.get("external_id") or ""),
-                source=str(job.get("source") or ""),
-                title=str(job.get("title") or ""),
-                company=str(job.get("company") or ""),
-                location=str(job.get("location") or ""),
-                country=str(job.get("country") or ""),
-                work_mode=str(job.get("work_mode") or "unknown"),
-                url=str(job.get("url") or ""),
-                application_url=str(job.get("application_url") or job.get("url") or ""),
-                description=str(job.get("description") or ""),
-                tags=",".join(job.get("tags") or [])[:2000],
-                required_skills=",".join(job.get("required_skills") or [])[:2000],
-                salary_text=str(job.get("salary_text") or ""),
-                posted_at=str(job.get("posted_at") or ""),
-                discovered_at=now,
-                last_seen_at=now,
-                is_expired=False,
-                job_type=str(job.get("job_type") or ""),
-                category=str(job.get("category") or ""),
-                status="discovered",
-            ))
-            created += 1
+            try:
+                with db.begin_nested():
+                    row = JobListing(
+                        dedupe_key=key,
+                        external_id=str(job.get("external_id") or "")[:200],
+                        source=str(job.get("source") or "")[:100],
+                        discovered_at=now,
+                        last_seen_at=now,
+                        is_expired=False,
+                        status="discovered",
+                    )
+                    _update_listing_fields(row, job, now)
+                    db.add(row)
+                created += 1
+            except IntegrityError:
+                existing_retry = db.query(JobListing).filter(JobListing.dedupe_key == key).first()
+                if existing_retry:
+                    _update_listing_fields(existing_retry, job, now)
+                    db.add(existing_retry)
 
     cutoff = now - timedelta(days=45)
     stale = db.query(JobListing).filter(
@@ -369,7 +456,13 @@ async def discover_and_store_jobs_with_status(
         db=db,
     )
     created, fresh_keys = _upsert_jobs(db, fetched)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        logger.warning("Concurrent job discovery commit conflict resolved via retry")
+        db.rollback()
+        created, fresh_keys = _upsert_jobs(db, fetched)
+        db.commit()
     return created, warnings, statuses, fresh_keys
 
 
@@ -410,35 +503,35 @@ def query_jobs(
 ) -> tuple[list[JobOut], int]:
     query = db.query(JobListing)
     if not include_expired:
-        query = query.filter(JobListing.is_expired.is_(False))
+        query = query.filter(or_(JobListing.is_expired.is_(False), JobListing.is_expired.is_(None)))
     terms = [term for term in re.split(r"\s+", q.strip().lower()) if term][:8]
     for term in terms:
-        like = f"%{term}%"
+        like = _like_pattern(term)
         query = query.filter(or_(
-            func.lower(JobListing.title).like(like),
-            func.lower(JobListing.company).like(like),
-            func.lower(JobListing.description).like(like),
-            func.lower(JobListing.tags).like(like),
-            func.lower(JobListing.location).like(like),
-            func.lower(JobListing.country).like(like),
+            func.lower(JobListing.title).like(like, escape="\\"),
+            func.lower(JobListing.company).like(like, escape="\\"),
+            func.lower(JobListing.description).like(like, escape="\\"),
+            func.lower(JobListing.tags).like(like, escape="\\"),
+            func.lower(JobListing.location).like(like, escape="\\"),
+            func.lower(JobListing.country).like(like, escape="\\"),
         ))
     if source:
         query = query.filter(JobListing.source == source)
     if location:
-        loc_like = f"%{location.strip().lower()}%"
+        loc_like = _like_pattern(location.strip().lower())
         query = query.filter(or_(
-            func.lower(JobListing.location).like(loc_like),
-            func.lower(JobListing.country).like(loc_like),
+            func.lower(JobListing.location).like(loc_like, escape="\\"),
+            func.lower(JobListing.country).like(loc_like, escape="\\"),
         ))
     if country:
-        query = query.filter(func.lower(JobListing.country).like(f"%{country.strip().lower()}%"))
+        query = query.filter(func.lower(JobListing.country).like(_like_pattern(country.strip().lower()), escape="\\"))
     skill_terms = [term.strip().lower() for term in re.split(r"[,\n]+", skills) if term.strip()][:8]
     for term in skill_terms:
-        like = f"%{term}%"
+        like = _like_pattern(term)
         query = query.filter(or_(
-            func.lower(JobListing.tags).like(like),
-            func.lower(JobListing.required_skills).like(like),
-            func.lower(JobListing.description).like(like),
+            func.lower(JobListing.tags).like(like, escape="\\"),
+            func.lower(JobListing.required_skills).like(like, escape="\\"),
+            func.lower(JobListing.description).like(like, escape="\\"),
         ))
     if work_mode:
         query = query.filter(JobListing.work_mode == work_mode)
@@ -455,14 +548,14 @@ def query_jobs(
         relevance = case((JobListing.category == "internship", 2), else_=0)
         phrase = " ".join(terms)
         if len(terms) >= 2:
-            relevance += case((func.lower(JobListing.title).like(f"%{phrase}%"), 6), else_=0)
+            relevance += case((func.lower(JobListing.title).like(_like_pattern(phrase), escape="\\"), 6), else_=0)
         for term in terms:
-            like = f"%{term}%"
+            like = _like_pattern(term)
             relevance += (
-                case((func.lower(JobListing.title).like(like), 8), else_=0)
-                + case((func.lower(JobListing.tags).like(like), 3), else_=0)
-                + case((func.lower(JobListing.company).like(like), 2), else_=0)
-                + case((func.lower(JobListing.description).like(like), 1), else_=0)
+                case((func.lower(JobListing.title).like(like, escape="\\"), 8), else_=0)
+                + case((func.lower(JobListing.tags).like(like, escape="\\"), 3), else_=0)
+                + case((func.lower(JobListing.company).like(like, escape="\\"), 2), else_=0)
+                + case((func.lower(JobListing.description).like(like, escape="\\"), 1), else_=0)
             )
         if terms:
             query = query.order_by(

@@ -1,6 +1,7 @@
 import json
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ..auth import require_authenticated_user
@@ -25,6 +26,7 @@ from ..services.job_service import (
 )
 from ..services.match_service import match_job, match_jobs
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -57,30 +59,61 @@ async def jobs_search(
     warnings: list[str] = []
     fresh_keys: set[str] = set()
     if discover:
-        _, warnings, source_statuses, fresh_keys = await discover_and_store_jobs_with_status(
-            db,
-            query=q,
-            limit=limit,
-            location=location,
-            country=country,
-            source=source,
-        )
+        try:
+            _, warnings, source_statuses, fresh_keys = await discover_and_store_jobs_with_status(
+                db,
+                query=q,
+                limit=limit,
+                location=location,
+                country=country,
+                source=source,
+            )
+        except Exception as exc:
+            logger.exception("Live job discovery refresh failed (%s); falling back to saved listings", type(exc).__name__)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            warnings = [
+                f"Live job source refresh failed ({type(exc).__name__}); showing saved listings where available."
+            ]
+            try:
+                source_statuses = get_source_statuses(db, source)
+            except Exception:
+                source_statuses = []
+            for st in source_statuses:
+                if not source or st.source == source:
+                    if st.status in {"unknown", "cached"}:
+                        st.status = "unavailable"
+                        if not st.warning:
+                            st.warning = warnings[0]
     else:
         source_statuses = get_source_statuses(db, source)
-    results, total = query_jobs(
-        db,
-        q=q,
-        source=source,
-        location=location,
-        country=country,
-        skills=skills,
-        work_mode=work_mode,
-        category=category,
-        sort=sort,
-        include_expired=include_expired,
-        limit=limit,
-        offset=(page - 1) * limit,
-    )
+    try:
+        results, total = query_jobs(
+            db,
+            q=q,
+            source=source,
+            location=location,
+            country=country,
+            skills=skills,
+            work_mode=work_mode,
+            category=category,
+            sort=sort,
+            include_expired=include_expired,
+            limit=limit,
+            offset=(page - 1) * limit,
+        )
+    except Exception as exc:
+        logger.exception("Saved job catalog query failed (%s)", type(exc).__name__)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=503,
+            detail="Job discovery storage is temporarily unavailable; please retry.",
+        ) from exc
     results = [
         row.model_copy(update={
             "freshness": (
@@ -126,9 +159,12 @@ def jobs_suggestions(
     db: Session = Depends(get_db),
 ) -> list[str]:
     terms = [term for term in q.strip().lower().split() if term][:6]
-    query = db.query(JobListing.title).filter(JobListing.is_expired.is_(False))
+    query = db.query(JobListing.title).filter(
+        or_(JobListing.is_expired.is_(False), JobListing.is_expired.is_(None))
+    )
     for term in terms:
-        query = query.filter(func.lower(JobListing.title).like(f"%{term}%"))
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.filter(func.lower(JobListing.title).like(f"%{escaped}%", escape="\\"))
     matches = (
         query.group_by(JobListing.title)
         .order_by(func.max(JobListing.last_seen_at).desc(), JobListing.title.asc())

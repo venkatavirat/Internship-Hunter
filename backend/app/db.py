@@ -2,7 +2,7 @@ from collections.abc import Generator
 import logging
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect, make_url
+from sqlalchemy import create_engine, event, inspect, make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -44,16 +44,31 @@ def _make_engine(url: str | None = None):
     settings = get_settings()
     db_url = _normalize_db_url(url or _configured_database_url(settings))
     if db_url.startswith("sqlite"):
-        connect_args = {"check_same_thread": False}
+        connect_args = {"check_same_thread": False, "timeout": 30}
+        is_memory = False
         try:
             parsed = make_url(db_url)
             db_path = parsed.database
             if db_path and db_path != ":memory:":
                 Path(db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+            else:
+                is_memory = True
         except Exception:
             # Let SQLAlchemy surface a clear error if the URL is invalid.
             pass
-        return create_engine(db_url, connect_args=connect_args, future=True)
+        sq_engine = create_engine(db_url, connect_args=connect_args, future=True)
+        if not is_memory:
+            @event.listens_for(sq_engine, "connect")
+            def _configure_sqlite_connection(dbapi_conn, _connection_record):
+                cursor = dbapi_conn.cursor()
+                try:
+                    cursor.execute("PRAGMA busy_timeout = 30000")
+                    cursor.execute("PRAGMA journal_mode = WAL")
+                except Exception:
+                    pass
+                finally:
+                    cursor.close()
+        return sq_engine
 
     # Pooled Postgres services (including Supabase's transaction pooler) do not
     # reliably support psycopg3 server-side prepared statements across reused

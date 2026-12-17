@@ -14,6 +14,7 @@ from .common import (
     infer_work_mode,
     normalize_url,
     parse_posted_at,
+    safe_normalize_items,
     salary_text,
 )
 
@@ -28,7 +29,8 @@ def normalize_remotive(item: dict[str, Any]) -> dict[str, Any] | None:
     company = clean_text(item.get("company_name"))
     description = clean_text(item.get("description"))[:12000]
     location = clean_text(item.get("candidate_required_location")) or "Remote"
-    tags = [clean_text(tag) for tag in (item.get("tags") or []) if clean_text(tag)][:12]
+    raw_tags = item.get("tags")
+    tags = [clean_text(tag) for tag in raw_tags if clean_text(tag)][:12] if isinstance(raw_tags, list) else []
     job_type = clean_text(item.get("job_type"))
     work_mode = infer_work_mode(location, job_type, description)
     if work_mode == "unknown":
@@ -68,7 +70,7 @@ class RemotiveSource:
         if not isinstance(items, list):
             message = "Remotive returned an unexpected job list; saved listings are still available."
             return SourceSearchResult(status=SourceStatus(self.name, "unavailable", checked_at=checked_at, warning=message))
-        jobs = [job for item in items if isinstance(item, dict) if (job := normalize_remotive(item))]
+        jobs = safe_normalize_items(items, normalize_remotive, "Remotive")
         return SourceSearchResult(jobs=jobs, status=SourceStatus(self.name, "available", len(jobs), checked_at))
 
 

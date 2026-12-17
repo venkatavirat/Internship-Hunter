@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models.db_models import (
@@ -19,7 +20,7 @@ from ..models.db_models import (
     utcnow,
 )
 from .analysis_service import analyze_job
-from .job_service import search_jobs_detailed
+from .job_service import job_dedupe_key as canonical_job_dedupe_key, search_jobs_detailed
 from .job_sources.common import normalize_url
 from .matching_service import compute_match
 
@@ -64,10 +65,7 @@ def _today_start_utc(tz_name: str | None) -> datetime:
 
 
 def job_dedupe_key(source: str, title: str, company: str, url: str) -> str:
-    norm_u = normalize_url(url) if url else ""
-    if norm_u:
-        return f"url::{_norm(norm_u)}"
-    return f"{_norm(source)}::{_norm(title)}::{_norm(company)}"
+    return canonical_job_dedupe_key(source, title, company, url)
 
 
 def _safe_json(data: object) -> str:
@@ -465,21 +463,28 @@ async def run_discovery_and_automation(
                 listing = existing
             else:
                 listing = JobListing(
-                    dedupe_key=dedupe,
-                    external_id=job.id,
-                    source=job.source,
-                    title=job.title,
-                    company=job.company,
-                    location=job.location,
-                    url=job.url,
-                    description=job.description,
-                    tags=",".join(job.tags[:20]),
-                    posted_at=job.posted_at,
-                    job_type=job.job_type,
+                    dedupe_key=dedupe[:300],
+                    external_id=str(job.id or "")[:200],
+                    source=str(job.source or "")[:100],
+                    title=str(job.title or "")[:300],
+                    company=str(job.company or "")[:300],
+                    location=str(job.location or "")[:200],
+                    url=str(job.url or ""),
+                    description=str(job.description or ""),
+                    tags=",".join(job.tags[:20])[:2000],
+                    posted_at=str(job.posted_at or "")[:100],
+                    job_type=str(job.job_type or "")[:100],
                 )
-                db.add(listing)
-                db.commit()
-                db.refresh(listing)
+                try:
+                    with db.begin_nested():
+                        db.add(listing)
+                    db.commit()
+                    db.refresh(listing)
+                except IntegrityError:
+                    db.rollback()
+                    listing = db.query(JobListing).filter(JobListing.dedupe_key == dedupe).first()
+                    if not listing:
+                        raise
 
             ok, pref_reason = _passes_preferences(listing, settings)
             if not ok:
