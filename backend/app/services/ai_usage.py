@@ -131,6 +131,27 @@ def _provider_limit(provider: str, settings: Any) -> int:
 class UsageManager:
     """Reserve and record AI usage without ever permitting paid models."""
 
+    def provider_unavailable_reason(self, provider: str) -> str | None:
+        """Return a short reason if rate-limit or circuit-breaker cooldown is active."""
+        db = SessionLocal()
+        try:
+            state = db.get(AIProviderState, provider)
+            if state is None:
+                return None
+            now = _now()
+            rate_until = _aware(state.rate_limited_until)
+            if rate_until and rate_until > now:
+                return "rate-limit cooldown active"
+            circuit_until = _aware(state.circuit_open_until)
+            if circuit_until and circuit_until > now:
+                return "circuit breaker open"
+            return None
+        except Exception as exc:
+            logger.warning("Could not check provider state (%s)", type(exc).__name__)
+            return None
+        finally:
+            db.close()
+
     def reserve(self, provider: str, model: str, task: str, settings: Any) -> UsageReservation:
         del task  # reserved for future task-level quotas
         day = _day()

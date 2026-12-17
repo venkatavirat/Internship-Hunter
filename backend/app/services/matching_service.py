@@ -132,6 +132,157 @@ def _collect_candidate(profile: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_REQ_INLINE_RE = re.compile(
+    r"\b(?:required(?:\s+(?:technical\s+)?skills?)?|must[- ]have|requirements?|minimum\s+qualifications?|qualifications?)\s*(?:[:\-]\s*|\n\s*)([^.!?\n;]{1,300})",
+    flags=re.IGNORECASE,
+)
+_PREF_INLINE_RE = re.compile(
+    r"\b(?:preferred(?:\s+(?:technical\s+)?skills?)?|nice[- ]to[- ]have|bonus(?:\s+skills?)?|desirable|preferred\s+qualifications?)\s*(?:[:\-]\s*|\n\s*)([^.!?\n;]{1,300})",
+    flags=re.IGNORECASE,
+)
+_SECTION_HEADER_RE = re.compile(
+    r"^\s*(?P<label>[a-z][a-z0-9 &/'-]{1,45})\s*:?\s*$",
+    flags=re.IGNORECASE,
+)
+_REQ_HEADERS = {
+    "required", "required skills", "required technical skills", "requirements",
+    "must have", "must-have", "qualifications", "minimum qualifications", "what you bring",
+}
+_PREF_HEADERS = {
+    "preferred", "preferred skills", "preferred qualifications",
+    "nice to have", "nice-to-have", "bonus", "bonus skills", "desirable",
+}
+_RESP_HEADERS = {
+    "responsibilities", "key responsibilities", "what you will do", "what you'll do",
+    "duties", "role overview", "the role",
+}
+
+
+def _extract_multiline_blocks(plain_desc: str, target_headers: set[str]) -> list[str]:
+    lines = plain_desc.splitlines()
+    blocks: list[str] = []
+    collecting = False
+    current: list[str] = []
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped:
+            if collecting and current:
+                blocks.append(" ".join(current))
+                current = []
+            collecting = False
+            continue
+        header_candidate = stripped.rstrip(":").strip().lower()
+        if (stripped.endswith(":") or len(stripped.split()) <= 5) and (
+            header_candidate in _REQ_HEADERS
+            or header_candidate in _PREF_HEADERS
+            or header_candidate in _RESP_HEADERS
+            or header_candidate in {"about us", "about the role", "benefits", "compensation", "perks", "how to apply", "overview", "summary"}
+        ):
+            if collecting and current:
+                blocks.append(" ".join(current))
+                current = []
+            collecting = header_candidate in target_headers
+            continue
+        if collecting:
+            current.append(stripped.lstrip("-*• "))
+    if collecting and current:
+        blocks.append(" ".join(current))
+    return blocks
+
+
+def extract_jd_details(job_description: str, *, title_hint: str = "") -> dict[str, Any]:
+    """Deterministically extract grounded JD fields from raw job description text."""
+    plain = html.unescape(re.sub(r"<[^>]+>", "\n", job_description or ""))
+    lines = [re.sub(r"\s+", " ", line).strip(" \t-*•") for line in plain.splitlines()]
+    non_empty = [line for line in lines if line]
+
+    role_title = title_hint.strip()
+    if not role_title:
+        for line in non_empty[:5]:
+            if line.lower().startswith("title:"):
+                role_title = line.split(":", 1)[1].strip()[:150]
+                break
+    if not role_title and non_empty:
+        first = non_empty[0]
+        if len(first) <= 90 and not first.lower().startswith(("http://", "https://", "we are ", "about ")):
+            role_title = first[:120]
+
+    low_all = plain.lower()
+    if any(tok in low_all for tok in ("intern", "internship", "co-op", "coop")):
+        seniority = "intern"
+    elif any(tok in low_all for tok in ("junior", "entry level", "entry-level", "new grad", "graduate")):
+        seniority = "junior"
+    elif any(tok in low_all for tok in ("senior", "staff ", "principal", "lead ")):
+        seniority = "senior"
+    elif any(tok in low_all for tok in ("mid-level", "mid level", "3+ years", "4+ years")):
+        seniority = "mid"
+    else:
+        seniority = "unknown"
+
+    req_blocks = _REQ_INLINE_RE.findall(plain) + _extract_multiline_blocks(plain, _REQ_HEADERS)
+    pref_blocks = _PREF_INLINE_RE.findall(plain) + _extract_multiline_blocks(plain, _PREF_HEADERS)
+
+    required_skills: list[str] = []
+    seen_req: set[str] = set()
+    for block in req_blocks:
+        for skill in _extract_known_skills(block):
+            if skill.lower() not in seen_req:
+                seen_req.add(skill.lower())
+                required_skills.append(skill)
+
+    preferred_skills: list[str] = []
+    seen_pref: set[str] = set()
+    for block in pref_blocks:
+        for skill in _extract_known_skills(block):
+            if skill.lower() not in seen_req and skill.lower() not in seen_pref:
+                seen_pref.add(skill.lower())
+                preferred_skills.append(skill)
+
+    # Extract responsibilities only from explicit responsibility sections or bullet lines.
+    resp_lines: list[str] = []
+    in_resp = False
+    for raw in plain.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            in_resp = False
+            continue
+        header_candidate = stripped.rstrip(":").strip().lower()
+        if (stripped.endswith(":") or len(stripped.split()) <= 5) and (
+            header_candidate in _RESP_HEADERS
+            or header_candidate in _REQ_HEADERS
+            or header_candidate in _PREF_HEADERS
+        ):
+            in_resp = header_candidate in _RESP_HEADERS
+            continue
+        if in_resp:
+            cleaned = re.sub(r"\s+", " ", stripped.lstrip("-*• ")).strip()
+            if cleaned and cleaned not in resp_lines:
+                resp_lines.append(cleaned[:220])
+                if len(resp_lines) >= 6:
+                    break
+
+    all_keywords = list(dict.fromkeys(required_skills + preferred_skills + _extract_known_skills(plain)))[:18]
+    summary_parts = []
+    if role_title:
+        summary_parts.append(f"Role: {role_title}" + (f" ({seniority})" if seniority != "unknown" else "") + ".")
+    if required_skills:
+        summary_parts.append(f"Explicitly listed required skills: {', '.join(required_skills[:8])}.")
+    else:
+        summary_parts.append("No explicit required-skill list was detected in the job description.")
+    if preferred_skills:
+        summary_parts.append(f"Preferred skills mentioned: {', '.join(preferred_skills[:6])}.")
+
+    return {
+        "role_title": role_title,
+        "seniority": seniority,
+        "required_skills": required_skills[:12],
+        "preferred_skills": preferred_skills[:10],
+        "responsibilities": resp_lines,
+        "keywords": all_keywords,
+        "summary": " ".join(summary_parts).strip(),
+    }
+
+
 def _collect_job(job: dict[str, Any]) -> dict[str, Any]:
     title = str(job.get("title") or "")
     desc = str(job.get("description") or "")
@@ -143,17 +294,9 @@ def _collect_job(job: dict[str, Any]) -> dict[str, Any]:
         req_skills = _split_csvish(req_skills)
     explicit_required = [str(s).strip() for s in req_skills if str(s).strip()]
     explicit_preferred = [str(s).strip() for s in (job.get("preferred_skills") or []) if str(s).strip()]
-    plain_desc = html.unescape(re.sub(r"<[^>]+>", " ", desc))
-    required_sections = re.findall(
-        r"\b(?:required(?:\s+(?:technical\s+)?skills?)?|must[- ]have|requirements?)\s*(?:[:\-]\s*|\n\s*)([^.!?\n;]{1,300})",
-        plain_desc,
-        flags=re.IGNORECASE,
-    )
-    preferred_sections = re.findall(
-        r"\b(?:preferred(?:\s+skills?)?|nice[- ]to[- ]have|bonus(?:\s+skills?)?|desirable)\s*(?:[:\-]\s*|\n\s*)([^.!?\n;]{1,300})",
-        plain_desc,
-        flags=re.IGNORECASE,
-    )
+    plain_desc = html.unescape(re.sub(r"<[^>]+>", "\n", desc))
+    required_sections = _REQ_INLINE_RE.findall(plain_desc) + _extract_multiline_blocks(plain_desc, _REQ_HEADERS)
+    preferred_sections = _PREF_INLINE_RE.findall(plain_desc) + _extract_multiline_blocks(plain_desc, _PREF_HEADERS)
 
     def skills_from_sections(sections: list[str], candidates: list[str]) -> list[str]:
         found: list[str] = []

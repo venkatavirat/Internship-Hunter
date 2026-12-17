@@ -1652,3 +1652,180 @@ def test_phase3_public_discovery_pagination_dedupe_and_unavailable_sources(monke
     authed_ss = client.post("/api/saved-searches", json={"name": "Authed p3", "query": "p3", "filters": {"work_mode": "remote"}})
     assert authed_ss.status_code == 200
     client.delete(f"/api/saved-searches/{authed_ss.json()['id']}")
+
+
+def test_phase4_analyze_deterministic_fallback_when_unconfigured_or_failing(monkeypatch):
+    from app.services import analysis_service
+
+    # 1. Unconfigured AI provider -> grounded deterministic fallback (never claims AI)
+    monkeypatch.setattr(analysis_service, "_has_any_configured_provider", lambda: False)
+    r = client.post(
+        "/api/analyze",
+        json={
+            "job_description": (
+                "Title: Backend Software Engineering Intern\n"
+                "Responsibilities:\n"
+                "- Build FastAPI endpoints and SQL queries\n"
+                "Requirements:\n"
+                "- Python and FastAPI\n"
+                "- SQL\n"
+                "Preferred:\n"
+                "- Docker\n"
+            ),
+            "resume_text": "Built a FastAPI service using Python and SQL.",
+            "skills": "Python, FastAPI, SQL",
+            "interests": "remote backend",
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["analysis_mode"] == "deterministic"
+    assert data["ai_used"] is False
+    assert data["provider_used"] == "rule_based"
+    assert "No free AI provider" in data["warning"]
+    assert data["analysis"]["role_title"] == "Backend Software Engineering Intern"
+    assert data["analysis"]["seniority"] == "intern"
+    assert "python" in [s.lower() for s in data["analysis"]["required_skills"]]
+    assert "docker" in [s.lower() for s in data["analysis"]["preferred_skills"]]
+    assert data["analysis"]["responsibilities"] == ["Build FastAPI endpoints and SQL queries"]
+    assert 55 <= data["suitability"]["score"] < 85
+    assert data["suitability"]["verdict"] in {"good match", "strong match"}
+    assert "Docker" not in " ".join(data["suitability"]["strengths"])
+    assert any(item["skill"].lower() == "docker" and item["status"] == "missing" for item in data["suitability"]["skill_gap_analysis"])
+
+    # 2. Provider configured, but fails/quota exhausted -> still falls back safely and redacts secrets
+    monkeypatch.setattr(analysis_service, "_has_any_configured_provider", lambda: True)
+
+    async def fail_chat(*args, **kwargs):
+        raise ai_service.AIServiceError("OpenRouter rate limited")
+
+    monkeypatch.setattr(analysis_service, "chat_json_with_meta", fail_chat)
+    r2 = client.post(
+        "/api/analyze",
+        json={
+            "job_description": "Requirements:\n- Java and Kubernetes\nPreferred:\n- Terraform\n",
+            "resume_text": "I know Python.",
+            "skills": "Python",
+            "interests": "",
+        },
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["analysis_mode"] == "deterministic"
+    assert d2["ai_used"] is False
+    assert d2["suitability"]["score"] < 40
+    assert "rule-based" in d2["warning"].lower()
+    assert any(item["skill"].lower() == "java" and item["status"] == "missing" for item in d2["suitability"]["skill_gap_analysis"])
+
+
+def test_phase4_analyze_profile_enrichment_and_cross_user_isolation(monkeypatch):
+    from app.services import analysis_service
+
+    monkeypatch.setattr(analysis_service, "_has_any_configured_provider", lambda: False)
+    alice = TestClient(app)
+    bob = TestClient(app)
+    _register_or_login(alice, "alice-p4@example.test", "alice-pass-123")
+    _register_or_login(bob, "bob-p4@example.test", "bob-pass-123")
+
+    assert alice.put(
+        "/api/profile",
+        json={
+            "name": "Alice P4",
+            "skills": "Python, FastAPI, SQL",
+            "education": "B.Tech Computer Science",
+            "projects": "FastAPI job tracker with SQL",
+            "experience": "Python backend intern",
+            "location": "Remote",
+            "resume_text": "Built Python and FastAPI APIs.",
+        },
+    ).status_code == 200
+
+    jd = "Requirements:\n- Python\n- FastAPI\n- SQL\n- Pursuing Bachelor's in Computer Science\n"
+    alice_res = alice.post("/api/analyze", json={"job_description": jd})
+    bob_res = bob.post("/api/analyze", json={"job_description": jd})
+    assert alice_res.status_code == 200
+    assert bob_res.status_code == 200
+    assert alice_res.json()["suitability"]["score"] > bob_res.json()["suitability"]["score"]
+    assert bob_res.json()["suitability"]["verdict"] == "insufficient data"
+    assert bob_res.json()["suitability"]["score"] == 0
+
+
+def test_phase4_circuit_breaker_skips_blocked_provider_without_reserving_quota(monkeypatch):
+    settings = SimpleNamespace(
+        ai_provider_mode="auto",
+        ai_paid_usage_ceiling_inr=0.0,
+        ai_daily_request_limit=200,
+        ai_provider_daily_request_limit=100,
+        ai_openrouter_daily_request_limit=50,
+        ai_cache_enabled=False,
+        ai_cache_ttl_seconds=0,
+        ai_circuit_failure_threshold=3,
+        ai_circuit_cooldown_seconds=300,
+        ai_prompt_version="test-v1",
+        ai_task_routes_json='{"job_description_analysis":["gemini/gemini-3.5-flash-lite","openrouter/meta/muse-ember-1.1:free"]}',
+        ai_total_budget_seconds=5,
+        ai_max_retries=1,
+        ai_retry_delay_seconds=0,
+        gemini_api_key="g",
+        gemini_model="gemini-3.5-flash-lite",
+        gemini_fallback_models="",
+        gemini_free_models="gemini-3.5-flash-lite",
+        gemini_timeout_seconds=1,
+        openrouter_api_key="o",
+        openrouter_enabled=True,
+        openrouter_model="meta/muse-ember-1.1:free",
+        openrouter_free_models="meta/muse-ember-1.1:free",
+        openrouter_base_url="https://openrouter.ai/api/v1",
+        openrouter_timeout_seconds=1,
+        nvidia_api_key="",
+        nvidia_enabled=False,
+        nvidia_free_tier_confirmed=False,
+        nvidia_model="",
+        nvidia_fallback_models="",
+        nvidia_free_models="",
+        ollama_enabled=False,
+        ollama_base_url="http://127.0.0.1:11434",
+        ollama_model="",
+        ollama_free_models="",
+        litellm_enabled=False,
+        litellm_base_url="http://127.0.0.1:4000",
+        litellm_model="",
+        litellm_master_key="",
+        litellm_free_models="",
+    )
+    monkeypatch.setattr(ai_service, "get_settings", lambda: settings)
+
+    reserved_providers = []
+
+    def fake_blocked(provider: str):
+        return "circuit breaker open" if provider == "gemini" else None
+
+    def fake_reserve(provider: str, model: str, task: str, s):
+        reserved_providers.append(provider)
+        return ai_usage.UsageReservation(True)
+
+    async def should_not_call_gemini(*args, **kwargs):
+        raise AssertionError("Blocked gemini provider must not be called")
+
+    async def ok_openrouter(*args, **kwargs):
+        return ai_service.ai_providers.ProviderResponse(
+            text='{"ok": true}',
+            model_used="meta/muse-ember-1.1:free",
+            tokens={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        )
+
+    async def verify_or(model, s):
+        return True, ""
+
+    monkeypatch.setattr(ai_service.usage_manager, "provider_unavailable_reason", fake_blocked)
+    monkeypatch.setattr(ai_service.usage_manager, "reserve", fake_reserve)
+    monkeypatch.setattr(ai_service.usage_manager, "record_success", lambda *a, **k: None)
+    monkeypatch.setattr(ai_service.usage_manager, "record_failure", lambda *a, **k: None)
+    monkeypatch.setattr(ai_service.ai_providers, "call_gemini", should_not_call_gemini)
+    monkeypatch.setattr(ai_service.ai_providers, "call_openrouter", ok_openrouter)
+    monkeypatch.setattr(ai_service.ai_policy, "verify_openrouter_model", verify_or)
+
+    data, model = asyncio.run(ai_service.chat_json("sys", "usr", task="job_description_analysis"))
+    assert data["ok"] is True
+    assert "muse-ember" in model
+    assert reserved_providers == ["openrouter"]

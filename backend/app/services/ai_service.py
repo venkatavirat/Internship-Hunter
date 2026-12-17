@@ -137,6 +137,11 @@ async def _execute(
                 )
                 continue
 
+        blocked_reason = usage_manager.provider_unavailable_reason(provider)
+        if blocked_reason:
+            failures.append(f"{provider}: {blocked_reason}")
+            continue
+
         reservation = usage_manager.reserve(provider, model, task, settings)
         if not reservation.allowed:
             failures.append(f"{provider}: {reservation.reason}")

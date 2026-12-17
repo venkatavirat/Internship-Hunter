@@ -231,6 +231,30 @@ def resolve_routes(settings: Any) -> dict[str, list[str]]:
     }
     raw = str(_settings_value(settings, "ai_task_routes_json", "") or "").strip()
     if not raw:
+        preferred_gemini: list[str] = []
+        primary_gemini = str(_settings_value(settings, "gemini_model", "") or "").strip()
+        if primary_gemini:
+            preferred_gemini.append(primary_gemini)
+        preferred_gemini.extend(_csv(_settings_value(settings, "gemini_fallback_models", "")))
+        valid_gemini = [
+            f"gemini/{model}"
+            for model in dict.fromkeys(preferred_gemini)
+            if is_free_candidate("gemini", model, settings)
+        ]
+        if valid_gemini:
+            for task, candidates in routes.items():
+                merged: list[str] = []
+                inserted = False
+                for candidate in candidates:
+                    if candidate.startswith("gemini/"):
+                        if not inserted:
+                            merged.extend(valid_gemini)
+                            inserted = True
+                    else:
+                        merged.append(candidate)
+                if not inserted:
+                    merged = valid_gemini + merged
+                routes[task] = list(dict.fromkeys(merged))
         return routes
     try:
         override = json.loads(raw)

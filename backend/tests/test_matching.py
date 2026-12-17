@@ -413,3 +413,43 @@ def test_legacy_match_cache_schema_migrates_additively_and_enforces_unique_key()
             pass
         else:
             raise AssertionError("Cache key uniqueness was not enforced.")
+
+
+def test_multiline_requirements_and_malformed_jd_matching():
+    multiline_job = {
+        "title": "Software Engineering Intern",
+        "description": (
+            "<div><h2>About</h2><p>Join our team.</p>"
+            "<p>Requirements:</p>"
+            "<p>- Python and FastAPI</p>"
+            "<p>- SQL</p>"
+            "<p>Preferred:</p>"
+            "<p>- Docker</p></div>"
+        ),
+        "work_mode": "remote",
+    }
+    strong = compute_match(COMPLETE_PROFILE, multiline_job)
+    assert strong["match_category"] == "strong_match"
+    assert strong["overall_score"] >= 75
+    assert "python" in [s.lower() for s in strong["matching_skills"]]
+    assert "docker" in [s.lower() for s in strong["missing_preferred_skills"]]
+
+    weak = compute_match(
+        {
+            "name": "Java Student",
+            "skills": "Java, Spring",
+            "education": "B.Tech",
+            "projects": "Java CLI app",
+            "experience": "Tutor",
+            "location": "Delhi",
+            "interests": "onsite",
+        },
+        multiline_job,
+    )
+    assert weak["match_category"] in {"weak_match", "partial_match"}
+    assert weak["overall_score"] < strong["overall_score"]
+    assert "python" in [s.lower() for s in weak["missing_required_skills"]]
+
+    malformed = compute_match(COMPLETE_PROFILE, {"title": "", "description": "<<<broken>>> ??? !!!"})
+    assert 0 <= malformed["overall_score"] <= 100
+    assert malformed["confidence"]["job_completeness"] < 0.5

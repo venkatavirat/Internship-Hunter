@@ -205,6 +205,13 @@ class AnalyzeRequest(BaseModel):
 class AnalyzeResponse(BaseModel):
     analysis: JDAnalysis
     suitability: SuitabilityResult
+    analysis_mode: Literal["ai", "deterministic"] = "ai"
+    ai_used: bool = True
+    confidence_label: str = ""
+    score_breakdown: list["JobMatchComponentOut"] = Field(default_factory=list)
+    relevant_projects: list[str] = Field(default_factory=list)
+    relevant_experience: list[str] = Field(default_factory=list)
+    eligibility_concerns: list[str] = Field(default_factory=list)
     model_used: str = ""
     provider_used: str = ""
     usage: AIUsageSummary = Field(default_factory=AIUsageSummary)

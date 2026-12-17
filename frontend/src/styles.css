@@ -2047,6 +2047,20 @@ tbody tr:last-child td {
   gap: 8px;
 }
 
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.analyze-provenance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 [data-reveal] {
   opacity: 0;
   transform: translateY(32px);

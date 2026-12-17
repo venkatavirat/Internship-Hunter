@@ -1,5 +1,5 @@
 import { Sparkle, Target } from '@phosphor-icons/react'
-import { AuthRequiredGate, EmptyState, ErrorMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
+import { AuthRequiredGate, EmptyState, ErrorMsg, InfoMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
 import { scoreClass } from '../../lib/format.js'
 
 function ResultBlock({ title, items }) {
@@ -16,6 +16,7 @@ function ResultBlock({ title, items }) {
 
 export default function AnalyzePanel({ state }) {
   const {
+    profile,
     jdText,
     setJdText,
     analyzeResume,
@@ -59,12 +60,20 @@ export default function AnalyzePanel({ state }) {
     )
   }
 
+  const isDeterministic = Boolean(analysis && (analysis.ai_used === false || analysis.analysis_mode === 'deterministic'))
+
+  function loadFromProfile() {
+    setAnalyzeResume(profile?.resume_text || '')
+    setAnalyzeSkills(profile?.skills || '')
+    setAnalyzeInterests(profile?.interests || '')
+  }
+
   return (
-    <section className="dashboard-panel">
+    <section className="dashboard-panel" aria-busy={analyzeLoading}>
       <PanelHeader
         eyebrow="Analyze match"
         title="Analyze job fit"
-        description="Paste a job description and your profile. The AI extracts requirements, scores suitability, and identifies gaps."
+        description="Paste a job description and compare it against your profile and resume. Uses free AI when available, with an automatic rule-based fallback when AI is unavailable."
       />
       <ErrorMsg error={analyzeErr} />
 
@@ -76,13 +85,18 @@ export default function AnalyzePanel({ state }) {
               id="analyze-jd"
               value={jdText}
               onChange={(event) => setJdText(event.target.value)}
-              placeholder="Paste the internship or job description here..."
+              placeholder="Paste the internship or job description here (requirements, preferred skills, responsibilities)..."
               required
               minLength={20}
             />
           </div>
           <div className="field">
-            <label htmlFor="analyze-resume">Your resume / profile text</label>
+            <div className="field-label-row">
+              <label htmlFor="analyze-resume">Your resume / profile text</label>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={loadFromProfile}>
+                Use saved profile
+              </button>
+            </div>
             <textarea
               id="analyze-resume"
               className="textarea-short"
@@ -90,7 +104,9 @@ export default function AnalyzePanel({ state }) {
               onChange={(event) => setAnalyzeResume(event.target.value)}
               placeholder="Paste your resume text or summary..."
             />
-            <p className="hint caption-3">Save your resume in the Profile tab to reuse it here.</p>
+            <p className="hint caption-3">
+              Saved profile fields (education, projects, experience, certifications, and location preference) are also included automatically.
+            </p>
           </div>
           <div className="grid-2">
             <div className="field">
@@ -110,7 +126,7 @@ export default function AnalyzePanel({ state }) {
                 type="text"
                 value={analyzeInterests}
                 onChange={(event) => setAnalyzeInterests(event.target.value)}
-                placeholder="backend, data, product"
+                placeholder="backend, remote, data"
               />
             </div>
           </div>
@@ -126,32 +142,44 @@ export default function AnalyzePanel({ state }) {
           </div>
         </form>
 
-        <div className="result-column">
+        <div className="result-column" aria-live="polite">
           {analyzeLoading && (
             <div className="result-loading">
-              <p className="title-3">Analyzing with AI...</p>
+              <p className="title-3">Evaluating job description and profile fit...</p>
               <SkeletonList count={2} />
             </div>
           )}
           {!analysis && !analyzeLoading && (
             <EmptyState icon={Target} title="Your analysis will appear here">
-              Add a job description, then run the analysis to see the result.
+              Paste a job description and run the analysis to see matched skills, gaps, weighted breakdown, and actionable recommendations.
             </EmptyState>
           )}
           {analysis && !analyzeLoading && (
             <div className="analysis-result">
+              {analysis.warning && <InfoMsg>{analysis.warning}</InfoMsg>}
+
               <div className="score-wrap">
                 <div className={`score ${scoreClass(analysis.suitability?.score ?? 0)}`}>
                   {analysis.suitability?.score ?? 0}
                 </div>
                 <div>
-                  <p className="score-label title-2">{analysis.suitability?.verdict || 'Match result'}</p>
-                  <p className="caption-3 muted">Model: {analysis.model_used || 'unknown'}</p>
+                  <div className="analyze-provenance-row">
+                    <p className="score-label title-2">{analysis.suitability?.verdict || 'Match result'}</p>
+                    <span className={`pill ${isDeterministic ? 'warn' : 'ok'}`}>
+                      {isDeterministic ? 'Rule-based fallback' : 'AI-assisted'}
+                    </span>
+                  </div>
+                  <p className="caption-3 muted">
+                    {isDeterministic
+                      ? `Method: ${analysis.model_used || 'deterministic_v3'} (no AI fabrication)`
+                      : `Provider: ${analysis.provider_used || 'free AI'} · Model: ${analysis.model_used || 'unknown'}`}
+                    {analysis.confidence_label ? ` · Confidence: ${analysis.confidence_label}` : ''}
+                  </p>
                 </div>
               </div>
 
               <div className="result-block">
-                <p className="section-title">Role</p>
+                <p className="section-title">Role overview</p>
                 <div className="kv body-6">
                   <div className="k">Title</div><div>{analysis.analysis?.role_title || '-'}</div>
                   <div className="k">Seniority</div><div>{analysis.analysis?.seniority || '-'}</div>
@@ -159,14 +187,16 @@ export default function AnalyzePanel({ state }) {
                 {analysis.analysis?.summary && <p className="body-6 result-summary">{analysis.analysis.summary}</p>}
               </div>
 
-              <div className="result-block">
-                <p className="section-title">Required skills</p>
-                <div className="tags">
-                  {(analysis.analysis?.required_skills || []).map((skill, index) => (
-                    <span className="tag caption-3" key={`${skill}-${index}`}>{skill}</span>
-                  ))}
+              {(analysis.analysis?.required_skills || []).length > 0 && (
+                <div className="result-block">
+                  <p className="section-title">Required skills</p>
+                  <div className="tags">
+                    {analysis.analysis.required_skills.map((skill, index) => (
+                      <span className="tag caption-3" key={`${skill}-${index}`}>{skill}</span>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {(analysis.analysis?.preferred_skills || []).length > 0 && (
                 <div className="result-block">
@@ -179,9 +209,28 @@ export default function AnalyzePanel({ state }) {
                 </div>
               )}
 
+              <ResultBlock title="Extracted responsibilities" items={analysis.analysis?.responsibilities} />
               <ResultBlock title="Strengths" items={analysis.suitability?.strengths} />
-              <ResultBlock title="Gaps" items={analysis.suitability?.gaps} />
+              <ResultBlock title="Gaps & unknowns" items={analysis.suitability?.gaps} />
               <ResultBlock title="Recommendations" items={analysis.suitability?.recommendations} />
+              <ResultBlock title="Relevant projects" items={analysis.relevant_projects} />
+              <ResultBlock title="Relevant experience" items={analysis.relevant_experience} />
+              <ResultBlock title="Eligibility checks" items={analysis.eligibility_concerns} />
+
+              {(analysis.score_breakdown || []).length > 0 && (
+                <details className="score-breakdown">
+                  <summary>View weighted score breakdown</summary>
+                  <div className="score-breakdown-list">
+                    {analysis.score_breakdown.map((component) => (
+                      <div className="breakdown-row" key={component.key}>
+                        <strong>{component.label}</strong>
+                        <span>{component.points_earned}/{component.points_possible} points · {component.status.replaceAll('_', ' ')}</span>
+                        {component.notes?.length > 0 && <p>{component.notes.join(' ')}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
 
               {(analysis.suitability?.skill_gap_analysis || []).length > 0 && (
                 <div className="result-block">
@@ -204,7 +253,7 @@ export default function AnalyzePanel({ state }) {
               )}
 
               <p className="caption-3 muted result-footnote">
-                <Sparkle size={16} aria-hidden="true" /> Review the original posting before you apply.
+                <Sparkle size={16} aria-hidden="true" /> Advisory match estimate only. Review the original posting before applying.
               </p>
             </div>
           )}
