@@ -2483,3 +2483,254 @@ def test_discover_reliability_cache_expiry_concurrency_malformed_and_recovery(mo
     assert recovered.status_code == 200
     assert recovered.json()["total"] == 2
     assert any("RuntimeError" in w for w in recovered.json()["warnings"])
+
+
+def test_init_db_is_idempotent_with_expression_unique_index():
+    from app.db import SessionLocal
+    from app.models.db_models import JobListing
+
+    with SessionLocal() as db:
+        before = db.query(JobListing).count()
+    init_db()
+    init_db()
+    with SessionLocal() as db:
+        assert db.query(JobListing).count() == before
+
+
+def test_legacy_job_listing_schema_migrates_additively_and_preserves_rows(tmp_path):
+    from sqlalchemy import create_engine, inspect as sa_inspect
+    from sqlalchemy.orm import Session
+    from app.db import _ensure_job_listing_columns
+
+    legacy_engine = create_engine(f"sqlite:///{tmp_path / 'legacy_jobs.db'}")
+    with legacy_engine.begin() as conn:
+        conn.exec_driver_sql(
+            """CREATE TABLE job_listings (
+                id INTEGER NOT NULL PRIMARY KEY,
+                dedupe_key VARCHAR(300) NOT NULL UNIQUE,
+                external_id VARCHAR(200) NOT NULL,
+                source VARCHAR(100) NOT NULL,
+                title VARCHAR(300) NOT NULL,
+                company VARCHAR(300) NOT NULL,
+                location VARCHAR(200) NOT NULL,
+                url TEXT NOT NULL,
+                description TEXT NOT NULL,
+                tags TEXT NOT NULL,
+                posted_at VARCHAR(100) NOT NULL,
+                job_type VARCHAR(100) NOT NULL,
+                status VARCHAR(50) NOT NULL,
+                match_score INTEGER,
+                eligibility VARCHAR(50) NOT NULL,
+                evaluation_json TEXT NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL
+            )"""
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO job_listings (dedupe_key, external_id, source, title, company, location, url, "
+            "description, tags, posted_at, job_type, status, eligibility, evaluation_json, created_at, updated_at) "
+            "VALUES ('url::https://legacy.example/1', 'legacy-1', 'remotive', 'Legacy Migration Intern legacycol', "
+            "'OldCo', 'Remote', 'https://legacy.example/1', 'Python role legacycol', 'python', '2026-01-01', "
+            "'internship', 'discovered', '', '{}', '2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+        )
+
+    _ensure_job_listing_columns(legacy_engine)
+    _ensure_job_listing_columns(legacy_engine)  # idempotent
+    columns = {column["name"] for column in sa_inspect(legacy_engine).get_columns("job_listings")}
+    for expected in (
+        "country", "work_mode", "application_url", "required_skills", "salary_text",
+        "discovered_at", "last_seen_at", "expires_at", "is_expired", "category",
+    ):
+        assert expected in columns
+
+    with Session(legacy_engine) as db:
+        results, total = job_service.query_jobs(db, q="legacycol", include_expired=True)
+        assert total == 1 and len(results) == 1
+        row = results[0]
+        assert row.title == "Legacy Migration Intern legacycol"
+        assert row.application_url == "https://legacy.example/1"
+        assert row.last_seen_at == "2026-01-01T00:00:00"
+        assert row.is_expired is False
+    legacy_engine.dispose()
+
+
+def test_discovery_skips_malformed_adapter_jobs_and_reports_cached_status(monkeypatch):
+    from app.db import SessionLocal
+    from app.models.db_models import JobListing, JobSourceState
+    from app.services import job_service
+    from app.services.job_sources.base import SourceSearchResult, SourceStatus
+
+    marker = "recmalformed9f3a"
+    anon = TestClient(app)
+    calls = {"count": 0}
+    valid_job = {
+        "external_id": "malformed-ok-1",
+        "source": "remotive",
+        "title": f"Malformed Guard Intern {marker}",
+        "company": "GuardCo",
+        "location": "Remote",
+        "country": "",
+        "work_mode": "remote",
+        "url": "https://guard.example/jobs/1",
+        "application_url": "https://guard.example/jobs/1",
+        "description": "Python API role",
+        "tags": ["python"],
+        "required_skills": ["python"],
+        "salary_text": "",
+        "posted_at": "2026-12-17",
+        "job_type": "internship",
+        "category": "internship",
+    }
+
+    class MalformedAdapter:
+        name = "remotive"
+        refresh_after_seconds = 3600
+
+        async def search(self, client, params):
+            calls["count"] += 1
+            return SourceSearchResult(
+                jobs=["not-a-dict", None, {"title": "Missing URL", "url": ""}, valid_job],
+                status=SourceStatus("remotive", "available", 1, "2026-12-17T00:00:00+00:00"),
+            )
+
+    with SessionLocal() as db:
+        db.query(JobSourceState).delete()
+        db.commit()
+    monkeypatch.setattr(job_service, "SOURCES", [MalformedAdapter()])
+    try:
+        first = anon.get("/api/jobs/search", params={"q": marker, "limit": 5})
+        assert first.status_code == 200
+        body = first.json()
+        assert body["total"] == 1 and body["count"] == 1
+        assert body["results"][0]["freshness"] == "freshly_fetched"
+        assert body["source_statuses"][0]["status"] == "available"
+        assert calls["count"] == 1
+
+        second = anon.get("/api/jobs/search", params={"q": marker, "limit": 5})
+        assert second.status_code == 200
+        assert calls["count"] == 1
+        assert second.json()["results"][0]["freshness"] == "previously_stored"
+        assert second.json()["source_statuses"][0]["status"] == "cached"
+
+        without_live = anon.get("/api/jobs/search", params={"q": marker, "limit": 5, "discover": "false"})
+        assert without_live.status_code == 200
+        assert without_live.json()["source_statuses"][0]["status"] == "cached"
+
+        from datetime import datetime, timedelta, timezone
+        old = datetime.now(timezone.utc) - timedelta(hours=5)
+        now = datetime.now(timezone.utc)
+        with SessionLocal() as db:
+            state = db.get(JobSourceState, "remotive")
+            state.status = "unavailable"
+            state.last_success_at = old
+            state.last_attempt_at = now
+            state.warning = "Remotive timed out"
+            db.add(state)
+            db.commit()
+            status = job_service._status_from_state("remotive", state, cached=True)
+            assert status.status == "unavailable"
+            assert status.checked_at.startswith(now.date().isoformat())
+            assert status.checked_at != old.isoformat()
+    finally:
+        monkeypatch.undo()
+        with SessionLocal() as db:
+            db.query(JobListing).filter(JobListing.title.like(f"%{marker}%")).delete(synchronize_session=False)
+            db.query(JobSourceState).delete()
+            db.commit()
+
+
+def test_stale_sweep_expires_legacy_null_is_expired_rows():
+    from datetime import timedelta
+    from app.db import SessionLocal
+    from app.models.db_models import JobListing, utcnow
+    from app.services import job_service
+
+    marker = "stalelull9f3a"
+    with SessionLocal() as db:
+        row = JobListing(
+            dedupe_key=f"url::https://stale.example/{marker}",
+            external_id=marker,
+            source="remotive",
+            title=f"Stale Legacy Intern {marker}",
+            company="OldCo",
+            url=f"https://stale.example/{marker}",
+            is_expired=None,
+            discovered_at=utcnow() - timedelta(days=60),
+            last_seen_at=utcnow() - timedelta(days=60),
+        )
+        db.add(row)
+        db.commit()
+        row_id = row.id
+        job_service._upsert_jobs(db, [])
+        db.commit()
+        db.expire_all()
+        refreshed = db.get(JobListing, row_id)
+        assert refreshed is not None and refreshed.is_expired is True
+        db.delete(refreshed)
+        db.commit()
+
+
+def test_concurrent_discovery_serializes_fetch_and_stores_single_row(monkeypatch):
+    from app.db import SessionLocal
+    from app.models.db_models import JobListing, JobSourceState
+    from app.services import job_service
+    from app.services.job_sources.base import SourceSearchResult, SourceStatus
+
+    marker = "recconcurrent9f3a"
+    calls = {"count": 0}
+    job = {
+        "external_id": "concurrent-1",
+        "source": "remotive",
+        "title": f"Concurrent Intern {marker}",
+        "company": "RaceCo",
+        "location": "Remote",
+        "country": "",
+        "work_mode": "remote",
+        "url": "https://race.example/jobs/1",
+        "application_url": "https://race.example/jobs/1",
+        "description": "Python role",
+        "tags": ["python"],
+        "required_skills": ["python"],
+        "salary_text": "",
+        "posted_at": "2026-12-17",
+        "job_type": "internship",
+        "category": "internship",
+    }
+
+    class SlowAdapter:
+        name = "remotive"
+        refresh_after_seconds = 3600
+
+        async def search(self, client, params):
+            calls["count"] += 1
+            await asyncio.sleep(0.05)
+            return SourceSearchResult(
+                jobs=[dict(job)],
+                status=SourceStatus("remotive", "available", 1, "2026-12-17T00:00:00+00:00"),
+            )
+
+    with SessionLocal() as db:
+        db.query(JobSourceState).delete()
+        db.commit()
+    monkeypatch.setattr(job_service, "SOURCES", [SlowAdapter()])
+
+    async def run_concurrent():
+        async def one():
+            with SessionLocal() as db:
+                return await job_service.discover_and_store_jobs_with_status(db, query=marker, limit=5)
+
+        return await asyncio.gather(*(one() for _ in range(4)))
+
+    try:
+        results = asyncio.run(run_concurrent())
+        assert calls["count"] == 1
+        assert sum(item[0] for item in results) == 1
+        with SessionLocal() as db:
+            stored = db.query(JobListing).filter(JobListing.title.like(f"%{marker}%")).all()
+            assert len(stored) == 1
+    finally:
+        monkeypatch.undo()
+        with SessionLocal() as db:
+            db.query(JobListing).filter(JobListing.title.like(f"%{marker}%")).delete(synchronize_session=False)
+            db.query(JobSourceState).delete()
+            db.commit()

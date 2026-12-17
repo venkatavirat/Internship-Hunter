@@ -228,6 +228,7 @@ export default function DiscoverPanel({ state }) {
               setActiveSuggestion(-1)
             }}
             placeholder="Search any role, skill, or keyword"
+            maxLength={100}
           />
           {query && (
             <button className="icon-button" type="button" aria-label="Clear search" onClick={() => {
@@ -501,7 +502,7 @@ export default function DiscoverPanel({ state }) {
         </div>
       )}
 
-      {!jobsLoading && jobs.length === 0 && hasSearched && (
+      {!jobsLoading && jobs.length === 0 && hasSearched && !jobsErr && (
         <div className="discovery-onboarding">
           <EmptyState icon={MagnifyingGlass} title="No matching listings found">
             {jobWarnings.length > 0

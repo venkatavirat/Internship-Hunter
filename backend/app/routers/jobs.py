@@ -83,12 +83,11 @@ async def jobs_search(
                 source_statuses = []
             for st in source_statuses:
                 if not source or st.source == source:
-                    if st.status in {"unknown", "cached"}:
-                        st.status = "unavailable"
-                        if not st.warning:
-                            st.warning = warnings[0]
+                    st.status = "unavailable"
+                    if not st.warning:
+                        st.warning = warnings[0]
     else:
-        source_statuses = get_source_statuses(db, source)
+        source_statuses = get_source_statuses(db, source, cached=True)
     try:
         results, total = query_jobs(
             db,

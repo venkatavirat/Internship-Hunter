@@ -100,7 +100,7 @@ def _status_from_state(source: str, state: JobSourceState | None, *, cached: boo
         return JobSourceStatusOut(source=source, status="unknown")
     successful = state.status in {"available", "partial"} and state.last_success_at is not None
     status = "cached" if cached and successful else state.status
-    checked_at = state.last_success_at or state.last_attempt_at
+    checked_at = (state.last_success_at or state.last_attempt_at) if successful else (state.last_attempt_at or state.last_success_at)
     return JobSourceStatusOut(
         source=source,
         status=status if status in {"available", "partial", "unavailable", "cached"} else "unknown",
@@ -268,6 +268,10 @@ async def _fetch_normalized_with_status(
     seen: set[str] = set()
     seen_tc: set[tuple[str, str]] = set()
     for job in fetched_jobs:
+        if not isinstance(job, dict):
+            continue
+        if not str(job.get("title") or "").strip() or not str(job.get("url") or "").strip():
+            continue
         key = job_dedupe_key(
             str(job.get("source") or ""),
             str(job.get("title") or ""),
@@ -390,6 +394,10 @@ def _upsert_jobs(db: Session, fetched: list[dict[str, Any]]) -> tuple[int, set[s
     fresh_keys: set[str] = set()
     unique_by_key: dict[str, dict[str, Any]] = {}
     for job in fetched:
+        if not isinstance(job, dict):
+            continue
+        if not str(job.get("title") or "").strip() or not str(job.get("url") or "").strip():
+            continue
         key = str(job.get("dedupe_key") or job_dedupe_key(
             str(job.get("source") or ""),
             str(job.get("title") or ""),
@@ -428,7 +436,8 @@ def _upsert_jobs(db: Session, fetched: list[dict[str, Any]]) -> tuple[int, set[s
 
     cutoff = now - timedelta(days=45)
     stale = db.query(JobListing).filter(
-        JobListing.is_expired.is_(False),
+        or_(JobListing.is_expired.is_(False), JobListing.is_expired.is_(None)),
+        JobListing.last_seen_at.isnot(None),
         JobListing.last_seen_at < cutoff,
     ).all()
     for row in stale:
@@ -476,13 +485,13 @@ async def discover_and_store_jobs(db: Session, *, query: str, limit: int = 20) -
     return created, warnings
 
 
-def get_source_statuses(db: Session, source: str = "") -> list[JobSourceStatusOut]:
+def get_source_statuses(db: Session, source: str = "", *, cached: bool = False) -> list[JobSourceStatusOut]:
     statuses = []
     for adapter in SOURCES:
         if source and adapter.name != source:
             statuses.append(JobSourceStatusOut(source=adapter.name, status="not_requested"))
             continue
-        statuses.append(_status_from_state(adapter.name, db.get(JobSourceState, adapter.name)))
+        statuses.append(_status_from_state(adapter.name, db.get(JobSourceState, adapter.name), cached=cached))
     return statuses
 
 

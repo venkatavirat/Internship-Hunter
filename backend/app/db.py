@@ -105,28 +105,77 @@ def get_db() -> Generator:
         db.close()
 
 
-def _ensure_sqlite_columns() -> None:
-    """Best-effort additive migration for local SQLite (create_all won't add columns)."""
-    if not engine.dialect.name.startswith("sqlite"):
+def _ensure_job_listing_columns(target_engine=None) -> None:
+    """Additive Job Discovery columns for SQLite and PostgreSQL without data loss."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    if not inspector.has_table("job_listings"):
         return
-    stmts = [
-        "ALTER TABLE job_listings ADD COLUMN country VARCHAR(120) DEFAULT ''",
-        "ALTER TABLE job_listings ADD COLUMN work_mode VARCHAR(40) DEFAULT ''",
-        "ALTER TABLE job_listings ADD COLUMN application_url TEXT DEFAULT ''",
-        "ALTER TABLE job_listings ADD COLUMN required_skills TEXT DEFAULT ''",
-        "ALTER TABLE job_listings ADD COLUMN salary_text VARCHAR(300) DEFAULT ''",
-        "ALTER TABLE job_listings ADD COLUMN discovered_at DATETIME",
-        "ALTER TABLE job_listings ADD COLUMN last_seen_at DATETIME",
-        "ALTER TABLE job_listings ADD COLUMN expires_at DATETIME",
-        "ALTER TABLE job_listings ADD COLUMN is_expired BOOLEAN DEFAULT 0",
-        "ALTER TABLE job_listings ADD COLUMN category VARCHAR(100) DEFAULT ''",
+    is_sqlite = target_engine.dialect.name.startswith("sqlite")
+    bool_default = "0" if is_sqlite else "FALSE"
+    timestamp_type = "DATETIME" if is_sqlite else "TIMESTAMP WITH TIME ZONE"
+    additions = [
+        ("country", "VARCHAR(120) DEFAULT ''"),
+        ("work_mode", "VARCHAR(40) DEFAULT ''"),
+        ("application_url", "TEXT DEFAULT ''"),
+        ("required_skills", "TEXT DEFAULT ''"),
+        ("salary_text", "VARCHAR(300) DEFAULT ''"),
+        ("discovered_at", timestamp_type),
+        ("last_seen_at", timestamp_type),
+        ("expires_at", timestamp_type),
+        ("is_expired", f"BOOLEAN DEFAULT {bool_default}"),
+        ("category", "VARCHAR(100) DEFAULT ''"),
     ]
-    with engine.begin() as conn:
-        for stmt in stmts:
-            try:
-                conn.exec_driver_sql(stmt)
-            except Exception:
-                pass
+    existing = {column["name"] for column in inspector.get_columns("job_listings")}
+    missing = [(name, ddl) for name, ddl in additions if name not in existing]
+    if missing:
+        with target_engine.begin() as conn:
+            for name, ddl in missing:
+                conn.exec_driver_sql(f"ALTER TABLE job_listings ADD COLUMN {name} {ddl}")
+
+    # Backfill legacy nullable rows without overwriting existing values.
+    with target_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "UPDATE job_listings SET last_seen_at = COALESCE(last_seen_at, discovered_at, created_at, CURRENT_TIMESTAMP) "
+            "WHERE last_seen_at IS NULL"
+        )
+        conn.exec_driver_sql("UPDATE job_listings SET discovered_at = last_seen_at WHERE discovered_at IS NULL")
+        conn.exec_driver_sql(f"UPDATE job_listings SET is_expired = {bool_default} WHERE is_expired IS NULL")
+        conn.exec_driver_sql(
+            "UPDATE job_listings SET application_url = url "
+            "WHERE (application_url IS NULL OR application_url = '') AND url IS NOT NULL AND url <> ''"
+        )
+        for column in ("country", "work_mode", "required_skills", "salary_text", "category"):
+            conn.exec_driver_sql(f"UPDATE job_listings SET {column} = '' WHERE {column} IS NULL")
+
+
+def _ensure_sqlite_columns(target_engine=None) -> None:
+    """Backward-compatible alias; Job Discovery migration now runs on all dialects."""
+    _ensure_job_listing_columns(target_engine)
+
+
+def _existing_index_names(target_engine, table_name: str) -> set[str]:
+    """List all index names, including expression indexes ignored by SQLAlchemy reflection."""
+    names: set[str] = set()
+    dialect = target_engine.dialect.name
+    try:
+        with target_engine.connect() as conn:
+            if dialect.startswith("sqlite"):
+                rows = conn.exec_driver_sql(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?",
+                    (table_name,),
+                ).fetchall()
+            elif dialect.startswith("postgres"):
+                rows = conn.exec_driver_sql(
+                    "SELECT indexname FROM pg_indexes WHERE tablename = ?",
+                    (table_name,),
+                ).fetchall()
+            else:
+                return names
+            names.update(str(row[0]) for row in rows if row and row[0])
+    except Exception:
+        logger.debug("Could not list index names for %s", table_name, exc_info=True)
+    return names
 
 
 def _ensure_match_result_schema(target_engine=None) -> None:
@@ -160,6 +209,7 @@ def _ensure_match_result_schema(target_engine=None) -> None:
         for index in inspector.get_indexes("match_results")
         if index.get("unique")
     )
+    unique_names.update(_existing_index_names(target_engine, "match_results"))
 
     # SQLite cannot drop the legacy global unique constraint. Rebuild table when present.
     legacy_global = "uq_match_result_cache_key" in unique_names or "sqlite_autoindex_match_results_1" in unique_names
@@ -214,6 +264,7 @@ def _ensure_match_result_schema(target_engine=None) -> None:
             for index in inspector.get_indexes("match_results")
             if index.get("unique")
         )
+        unique_names.update(_existing_index_names(target_engine, "match_results"))
 
     index_name = "uq_match_result_cache_key_v2"
     if index_name not in unique_names:
@@ -228,6 +279,9 @@ def _ensure_match_result_schema(target_engine=None) -> None:
             logger.warning(
                 "Could not enforce per-user unique match cache key because duplicate rows exist."
             )
+        except Exception:
+            if index_name not in _existing_index_names(target_engine, "match_results"):
+                logger.warning("Could not create per-user unique match cache index.")
 
 
 def _ensure_user_ownership_columns(target_engine=None) -> None:
@@ -297,7 +351,7 @@ def init_db() -> None:
     from .models import db_models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
-    _ensure_sqlite_columns()
+    _ensure_job_listing_columns()
     _ensure_user_ownership_columns()
     _ensure_application_columns()
     _ensure_automation_columns()
