@@ -122,8 +122,10 @@ export const api = {
     }
   },
   listResumeVersions: () => request('/resume/versions'),
+  getResumeVersion: (id) => request(`/resume/versions/${id}`),
   createResumeVersion: (payload) => request('/resume/versions', { method: 'POST', body: JSON.stringify(payload) }),
   compareResumeVersions: (leftId, rightId) => request(`/resume/versions/compare?left_id=${encodeURIComponent(leftId)}&right_id=${encodeURIComponent(rightId)}`),
+  previewResume: (payload) => request('/resume/preview', { method: 'POST', body: JSON.stringify(payload) }),
   listApplications: () => request('/applications'),
   createApplication: (payload) => request('/applications', { method: 'POST', body: JSON.stringify(payload) }),
   updateApplication: (id, payload) => request(`/applications/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),

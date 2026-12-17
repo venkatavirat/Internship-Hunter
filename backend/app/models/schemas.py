@@ -234,11 +234,28 @@ class ResumeAssistResponse(BaseModel):
     suggested_bullets: list[str] = Field(default_factory=list)
     keywords_to_add: list[str] = Field(default_factory=list)
     formatting_tips: list[str] = Field(default_factory=list)
+    analysis_mode: Literal["ai", "deterministic"] = "ai"
+    ai_used: bool = True
     model_used: str = ""
     provider_used: str = ""
     usage: AIUsageSummary = Field(default_factory=AIUsageSummary)
     caution: str = "Review every suggestion. Do not add claims you cannot defend."
     warning: str = ""
+
+
+class ResumePreviewSection(BaseModel):
+    title: str
+    content: str
+
+
+class ResumePreviewResponse(BaseModel):
+    name: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = ""
+    target_role: str = ""
+    sections: list[ResumePreviewSection] = Field(default_factory=list)
+    note: str = "Preview reflects saved profile information only."
 
 
 class CoverLetterRequest(BaseModel):

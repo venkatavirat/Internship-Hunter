@@ -160,6 +160,8 @@ export function useDashboardState(setTab) {
   const [resumeCompareRight, setResumeCompareRight] = useState('')
   const [resumeCompare, setResumeCompare] = useState(null)
   const [resumeCompareLoading, setResumeCompareLoading] = useState(false)
+  const [resumePreview, setResumePreview] = useState(null)
+  const [resumePreviewLoading, setResumePreviewLoading] = useState(false)
 
   const [apps, setApps] = useState([])
   const [appsLoading, setAppsLoading] = useState(false)
@@ -468,7 +470,7 @@ export function useDashboardState(setTab) {
       setMatchErrors({})
       setMatchLoadingIds({})
       setBatchMatching(false)
-      setProfileMsg('Profile saved locally.')
+      setProfileMsg('Profile saved to your account.')
       if (!analyzeResume) setAnalyzeResume(form.resume_text)
       if (!analyzeSkills) setAnalyzeSkills(form.skills)
       if (!analyzeInterests) setAnalyzeInterests(form.interests)
@@ -803,11 +805,31 @@ export function useDashboardState(setTab) {
     setResumeUploadLoading(true)
     try {
       const data = await api.extractResume(file)
-      setResumeText(data.text || '')
-      setResumeFilename(data.filename || file.name)
-      setAnalyzeResume((previous) => previous || data.text || '')
-      setResumeStructured(data.structured || null)
-      setResumeMsg(`Extracted text from ${data.filename} (${data.characters} chars). Review extracted fields before applying/saving.`)
+      const extractedText = data.text || ''
+      const extractedName = data.filename || file.name
+      const extractedStruct = data.structured || null
+      setResumeText(extractedText)
+      setResumeFilename(extractedName)
+      setAnalyzeResume((previous) => previous || extractedText)
+      setResumeStructured(extractedStruct)
+      // Preserve the original uploaded resume automatically as an immutable snapshot.
+      if (extractedText.trim()) {
+        try {
+          await api.createResumeVersion({
+            kind: 'uploaded',
+            label: `Original upload: ${extractedName}`.slice(0, 300),
+            source_filename: extractedName,
+            resume_text: extractedText,
+            structured: extractedStruct || {},
+          })
+          await loadResumeVersions()
+          setResumeMsg(`Extracted text from ${extractedName} (${data.characters} chars) and preserved original upload snapshot. Review and edit extracted fields below before applying to your profile.`)
+        } catch {
+          setResumeMsg(`Extracted text from ${extractedName} (${data.characters} chars). Review extracted fields before applying/saving.`)
+        }
+      } else {
+        setResumeMsg(`Extracted text from ${extractedName} (${data.characters} chars). Review extracted fields before applying/saving.`)
+      }
     } catch (error) {
       handleApiError(error, setResumeErr)
     } finally {
@@ -833,8 +855,57 @@ export function useDashboardState(setTab) {
       if (resumeText && !prev.resume_text) next.resume_text = resumeText
       return next
     })
-    setResumeMsg('Extracted fields applied to the profile form (empty fields only). Review and click Save profile.')
+    setResumeMsg('Reviewed fields applied to empty profile fields (existing profile fields were preserved). Review and click Save profile.')
     setTab('profile')
+  }
+
+  function restoreResumeVersion(version) {
+    if (!version) return
+    setResumeErr('')
+    setResumeText(version.resume_text || '')
+    setResumeTargetRole(version.target_role || '')
+    setResumeJd(version.job_description || '')
+    setResumeFilename(version.source_filename || '')
+    if (version.structured && Object.keys(version.structured).length > 0) {
+      setResumeStructured(version.structured)
+    }
+    if (version.tailored_summary || (version.suggested_bullets && version.suggested_bullets.length)) {
+      setResumeResult({
+        tailored_summary: version.tailored_summary || '',
+        suggested_bullets: version.suggested_bullets || [],
+        keywords_to_add: [],
+        formatting_tips: [],
+        model_used: 'restored-version',
+        provider_used: 'saved-history',
+        analysis_mode: 'deterministic',
+        ai_used: false,
+      })
+    }
+    setResumeMsg(`Restored version #${version.id} (${version.label || version.kind}) into the editor. Previous versions remain preserved.`)
+  }
+
+  async function onPreviewResume() {
+    setResumeErr('')
+    setResumePreviewLoading(true)
+    try {
+      const data = await api.previewResume({
+        job_description: resumeJd,
+        target_role: resumeTargetRole,
+      })
+      setResumePreview(data)
+    } catch (error) {
+      handleApiError(error, setResumeErr)
+    } finally {
+      setResumePreviewLoading(false)
+    }
+  }
+
+  function runFitFromResume() {
+    if (resumeJd.trim()) setJdText(resumeJd)
+    if (resumeText.trim()) setAnalyzeResume(resumeText)
+    setAnalysis(null)
+    setAnalyzeErr('')
+    setTab('analyze')
   }
 
   async function saveResumeVersion(kind = 'uploaded', label = '') {
@@ -1044,8 +1115,9 @@ export function useDashboardState(setTab) {
     analysis, analyzeLoading, analyzeErr, onAnalyze, saveAnalysisToTracker,
     resumeTargetRole, setResumeTargetRole, resumeJd, setResumeJd, resumeText, setResumeText,
     resumeResult, resumeLoading, resumeUploadLoading, resumeDownloading, resumeDownloadFormat, resumeErr, resumeMsg, onResumeAssist, onResumeUpload, onDownloadTailoredPdf, onDownloadTailoredDocx,
-    resumeFilename, resumeStructured, applyExtractedToProfile, resumeVersions, resumeVersionsLoading, resumeVersionsErr,
-    resumeVersionSaving, loadResumeVersions, saveResumeVersion,
+    resumeFilename, resumeStructured, setResumeStructured, applyExtractedToProfile, resumeVersions, resumeVersionsLoading, resumeVersionsErr,
+    resumeVersionSaving, loadResumeVersions, saveResumeVersion, restoreResumeVersion,
+    resumePreview, resumePreviewLoading, onPreviewResume, runFitFromResume,
     resumeCompareLeft, setResumeCompareLeft, resumeCompareRight, setResumeCompareRight, resumeCompare, resumeCompareLoading, compareSelectedVersions,
     apps, setApps, appsLoading, appsErr, updatingAppId, loadApps, updateApp, deleteApp, pendingDeleteId, setPendingDeleteId,
     automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationErr, automationMsg,

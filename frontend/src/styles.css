@@ -2061,6 +2061,10 @@ tbody tr:last-child td {
   gap: 8px;
 }
 
+.extracted-edit-grid {
+  margin-top: 10px;
+}
+
 [data-reveal] {
   opacity: 0;
   transform: translateY(32px);

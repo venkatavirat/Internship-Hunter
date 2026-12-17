@@ -4,13 +4,21 @@ import re
 import zipfile
 from difflib import unified_diff
 from typing import Any
-from xml.etree import ElementTree as ET
+
+try:
+    from defusedxml import ElementTree as ET
+except ImportError:  # pragma: no cover - defusedxml is in requirements.txt
+    from xml.etree import ElementTree as ET
 
 import pdfplumber
 
+from ..config import get_settings
 from ..models.schemas import AIUsageSummary, ResumeAssistRequest, ResumeAssistResponse, ResumeStructured
-from .ai_errors import AITransientError
+from .ai_errors import AIServiceError, AITransientError
+from .ai_policy import SUPPORTED_PROVIDERS, provider_configured
 from .ai_service import chat_json_with_meta
+from .ai_utils import _redact
+from .matching_service import ALGORITHM_VERSION, compute_match, extract_jd_details
 
 SYSTEM = """You are a resume assistant for internship applications.
 Return ONLY a JSON object. No markdown.
@@ -36,16 +44,27 @@ def _validate_payload(raw: dict[str, Any]) -> None:
         raise AITransientError("AI response has an invalid keywords_to_add field")
 
 
+class ScannedPDFError(ValueError):
+    """Raised when a PDF contains pages/images but no extractable text layer."""
+
+
 def extract_text_from_pdf(data: bytes) -> str:
     if not data:
         return ""
     text_parts: list[str] = []
+    page_count = 0
     with pdfplumber.open(io.BytesIO(data)) as pdf:
+        page_count = len(pdf.pages)
         for page in pdf.pages[:10]:
             page_text = page.extract_text() or ""
             if page_text.strip():
                 text_parts.append(page_text)
     text = "\n".join(text_parts).strip()
+    if not text and page_count > 0:
+        raise ScannedPDFError(
+            "No selectable text was found in this PDF (it appears to be a scanned or image-based PDF). "
+            "Built-in OCR is unavailable; paste your resume text manually or upload a text-based PDF, DOCX, or TXT file."
+        )
     # basic cleanup
     lines = [line.strip() for line in text.splitlines()]
     return "\n".join(line for line in lines if line)
@@ -86,11 +105,11 @@ def extract_text_from_docx(data: bytes) -> str:
     return "\n".join(parts).strip()
 
 SECTION_HINTS = {
-    "education": ["education", "academic", "university", "college", "degree"],
-    "skills": ["skills", "technical skills", "technologies", "stack"],
-    "projects": ["projects", "project experience"],
-    "experience": ["experience", "work experience", "employment", "internship"],
-    "certifications": ["certifications", "certificates", "licenses"],
+    "education": ["education", "academic", "academic background", "university", "college", "degree"],
+    "skills": ["skills", "technical skills", "technologies", "stack", "core competencies", "tools"],
+    "projects": ["projects", "project experience", "academic projects", "personal projects"],
+    "experience": ["experience", "work experience", "employment", "internship", "internships", "work history", "relevant experience"],
+    "certifications": ["certifications", "certificates", "licenses", "licenses & certifications", "courses"],
 }
 
 EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
@@ -161,6 +180,13 @@ def extract_structured_profile(text: str) -> ResumeStructured:
                 parts = line.split(":", 1)[1]
                 sections["skills"] = [p.strip() for p in re.split(r"[,|/?]", parts) if p.strip()]
                 break
+    else:
+        parsed_skills: list[str] = []
+        for entry in sections["skills"]:
+            cleaned_entry = entry.split(":", 1)[1] if ":" in entry and len(entry.split(":", 1)[0]) <= 24 else entry
+            parts = [p.strip() for p in re.split(r"[,|•·]+", cleaned_entry) if p.strip()]
+            parsed_skills.extend(parts or [cleaned_entry.strip()])
+        sections["skills"] = parsed_skills
 
     # de-dup while preserving order
     def uniq(items: list[str]) -> list[str]:
@@ -228,7 +254,85 @@ def prioritize_verified_profile_sections(
 
 
 
+def _deterministic_resume_assist(payload: ResumeAssistRequest, *, warning: str) -> ResumeAssistResponse:
+    jd_details = extract_jd_details(payload.job_description, title_hint=payload.target_role)
+    structured = extract_structured_profile(payload.resume_text)
+    profile_data = {
+        "skills": ", ".join(structured.skills),
+        "resume_text": payload.resume_text,
+        "education": "\n".join(structured.education),
+        "projects": "\n".join(structured.projects),
+        "experience": "\n".join(structured.experience),
+        "certifications": "\n".join(structured.certifications),
+    }
+    job_data = {
+        "title": jd_details.get("role_title") or payload.target_role or "",
+        "description": payload.job_description,
+        "required_skills": jd_details.get("required_skills") or [],
+        "preferred_skills": jd_details.get("preferred_skills") or [],
+        "tags": jd_details.get("keywords") or [],
+    }
+    match = compute_match(profile_data, job_data)
+    matched = match.get("matching_skills") or []
+    missing_req = match.get("missing_required_skills") or []
+    missing_pref = match.get("missing_preferred_skills") or []
+    role_label = jd_details.get("role_title") or payload.target_role or "this role"
+
+    if matched:
+        summary = (
+            f"Candidate targeting {role_label} with demonstrated experience in {', '.join(matched[:6])} "
+            "evidenced in the provided resume."
+        )
+    else:
+        summary = (
+            f"Candidate targeting {role_label}. Review your resume to highlight relevant coursework, "
+            "projects, or tools that match the posting."
+        )
+
+    bullets: list[str] = []
+    for ev in (match.get("relevant_projects") or [])[:2]:
+        bullets.append(f"Emphasize verified project evidence: {ev}")
+    for ev in (match.get("relevant_experience") or [])[:2]:
+        bullets.append(f"Emphasize verified experience: {ev}")
+    if not bullets and matched:
+        bullets.append(f"Lead your top bullets with concrete outcomes using {', '.join(matched[:4])}.")
+    if missing_req:
+        bullets.append(
+            f"TODO (only if true): add verified projects or coursework demonstrating {', '.join(missing_req[:5])}."
+        )
+    if not bullets:
+        bullets.append("Start each bullet with an action verb, what you built, tools used, and measurable outcome.")
+
+    keywords_to_add = list(dict.fromkeys(missing_req + missing_pref))[:10]
+    formatting_tips = [
+        "Keep the resume to 1 page for internship applications with clear Education, Skills, Projects, and Experience headings.",
+        "Only add keywords from 'Keywords to add' if you have verifiable coursework, project, or work evidence for them.",
+    ]
+    if not structured.skills:
+        formatting_tips.append("Add an explicit Technical Skills section so automated screeners and match scoring can verify your stack.")
+
+    return ResumeAssistResponse(
+        tailored_summary=summary,
+        suggested_bullets=bullets,
+        keywords_to_add=keywords_to_add,
+        formatting_tips=formatting_tips,
+        analysis_mode="deterministic",
+        ai_used=False,
+        model_used=ALGORITHM_VERSION,
+        provider_used="rule_based",
+        usage=AIUsageSummary(),
+        warning=warning,
+    )
+
+
 async def assist_resume(payload: ResumeAssistRequest) -> ResumeAssistResponse:
+    settings = get_settings()
+    if not any(provider_configured(provider, settings) for provider in SUPPORTED_PROVIDERS):
+        return _deterministic_resume_assist(
+            payload,
+            warning="No free AI provider is configured; showing rule-based resume tailoring suggestions grounded in your resume.",
+        )
+
     user = f"""TARGET ROLE:
 {payload.target_role or '(not specified)'}
 
@@ -239,12 +343,20 @@ CANDIDATE RESUME:
 {payload.resume_text}
 
 Produce tailored, truthful resume assistance. If the resume lacks evidence for a requirement, suggest how to frame existing related experience or mark it as a gap/TODO; do not fabricate."""
-    result = await chat_json_with_meta(
-        SYSTEM,
-        user,
-        task="resume_tailoring",
-        validator=_validate_payload,
-    )
+    try:
+        result = await chat_json_with_meta(
+            SYSTEM,
+            user,
+            task="resume_tailoring",
+            validator=_validate_payload,
+        )
+    except AIServiceError as exc:
+        safe_reason = _redact(str(exc), settings)
+        return _deterministic_resume_assist(
+            payload,
+            warning=f"AI resume assistant unavailable ({safe_reason}); showing rule-based suggestions grounded in your resume.",
+        )
+
     raw = result.data
     usage = result.tokens
     return ResumeAssistResponse(
@@ -252,6 +364,8 @@ Produce tailored, truthful resume assistance. If the resume lacks evidence for a
         suggested_bullets=[str(x) for x in (raw.get("suggested_bullets") or []) if str(x).strip()],
         keywords_to_add=[str(x) for x in (raw.get("keywords_to_add") or []) if str(x).strip()],
         formatting_tips=[str(x) for x in (raw.get("formatting_tips") or []) if str(x).strip()],
+        analysis_mode="ai",
+        ai_used=True,
         model_used=result.model_used,
         provider_used=result.provider,
         usage=AIUsageSummary(

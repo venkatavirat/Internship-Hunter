@@ -130,7 +130,7 @@ export default function ProfilePanel({ state }) {
         </div>
 
         <div className="btn-row" style={{ marginTop: 14 }}>
-          <button className="btn" type="submit" disabled={profileSaving}>
+          <button className="btn btn-primary" type="submit" disabled={profileSaving}>
             <UserCircle size={18} aria-hidden="true" />
             {profileSaving ? 'Saving...' : 'Save profile'}
           </button>

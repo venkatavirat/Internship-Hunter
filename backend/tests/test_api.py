@@ -1829,3 +1829,141 @@ def test_phase4_circuit_breaker_skips_blocked_provider_without_reserving_quota(m
     assert data["ok"] is True
     assert "muse-ember" in model
     assert reserved_providers == ["openrouter"]
+
+
+def test_phase5_scanned_pdf_corrupt_files_and_binary_txt_rejected():
+    from fpdf import FPDF
+
+    # Valid 1-page PDF with zero text (simulates scanned image-only PDF)
+    pdf = FPDF()
+    pdf.add_page()
+    scanned_bytes = bytes(pdf.output())
+
+    r_scan = client.post(
+        "/api/resume/extract",
+        files={"file": ("scanned.pdf", scanned_bytes, "application/pdf")},
+    )
+    assert r_scan.status_code == 400
+    assert "scanned" in r_scan.json()["detail"].lower()
+    assert "ocr" in r_scan.json()["detail"].lower()
+
+    # Corrupt PDF & corrupt DOCX
+    r_bad_pdf = client.post(
+        "/api/resume/extract",
+        files={"file": ("broken.pdf", b"%PDF-1.4 broken-content", "application/pdf")},
+    )
+    assert r_bad_pdf.status_code == 400
+
+    r_bad_docx = client.post(
+        "/api/resume/extract",
+        files={"file": ("broken.docx", b"not-a-zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert r_bad_docx.status_code == 400
+
+    # Binary bytes disguised as .txt
+    r_bin_txt = client.post(
+        "/api/resume/extract",
+        files={"file": ("fake.txt", b"hello\x00world\x00binary", "text/plain")},
+    )
+    assert r_bin_txt.status_code == 400
+    assert "binary" in r_bin_txt.json()["detail"].lower()
+
+
+def test_phase5_resume_assist_deterministic_fallback_and_structured_skills(monkeypatch):
+    from app.services import resume_service
+
+    # Multi-item skill extraction inside Skills section
+    structured = resume_service.extract_structured_profile(
+        "Alex Student\nalex@example.edu\n\nTechnical Skills\nLanguages: Python, SQL\nFrameworks: FastAPI, React\n\nProjects\nBuilt REST API\n"
+    )
+    assert "Python" in structured.skills
+    assert "FastAPI" in structured.skills
+    assert "React" in structured.skills
+
+    # Unconfigured AI -> deterministic resume tailoring fallback
+    monkeypatch.setattr(resume_service, "provider_configured", lambda provider, settings: False)
+    r = client.post(
+        "/api/resume/assist",
+        json={
+            "target_role": "Backend Intern",
+            "job_description": "Requirements:\n- Python\n- FastAPI\n- Docker\nPreferred:\n- Redis\n",
+            "resume_text": "Alex Student\nSkills: Python, FastAPI\nProjects: Built a FastAPI service in Python.",
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["analysis_mode"] == "deterministic"
+    assert data["ai_used"] is False
+    assert data["provider_used"] == "rule_based"
+    assert "No free AI provider" in data["warning"]
+    assert "docker" in [k.lower() for k in data["keywords_to_add"]]
+    assert "python" not in [k.lower() for k in data["keywords_to_add"]]
+
+
+def test_phase5_resume_preview_version_restore_and_skill_diff_isolation():
+    alice = TestClient(app)
+    bob = TestClient(app)
+    _register_or_login(alice, "alice-p5@example.test", "alice-pass-123")
+    _register_or_login(bob, "bob-p5@example.test", "bob-pass-123")
+
+    assert alice.put(
+        "/api/profile",
+        json={
+            "name": "Alice Resume",
+            "email": "alice@example.test",
+            "skills": "Python, FastAPI, SQL",
+            "projects": "FastAPI Inventory Tracker",
+            "education": "B.Tech CS",
+        },
+    ).status_code == 200
+
+    # Preview works only for Alice's saved profile; Bob sees only his own email/empty sections (never Alice's)
+    prev_a = alice.post("/api/resume/preview", json={"target_role": "Backend Intern", "job_description": "Python FastAPI"})
+    assert prev_a.status_code == 200
+    pa_data = prev_a.json()
+    assert pa_data["name"] == "Alice Resume"
+    assert any(sec["title"] == "Projects" for sec in pa_data["sections"])
+
+    prev_b = bob.post("/api/resume/preview", json={})
+    assert prev_b.status_code == 200
+    assert prev_b.json()["name"] != "Alice Resume"
+    assert prev_b.json()["email"] == "bob-p5@example.test"
+    assert prev_b.json()["sections"] == []
+    assert bob.put("/api/profile", json={}).status_code == 200
+    assert bob.post("/api/resume/preview", json={}).status_code == 400
+
+    # Create v1 (original upload) and v2 (edited) -> compare includes skills_added/removed & v1 remains intact
+    v1 = alice.post(
+        "/api/resume/versions",
+        json={
+            "kind": "uploaded",
+            "label": "Original upload: cv.txt",
+            "source_filename": "cv.txt",
+            "resume_text": "Alice\nSkills\nPython",
+            "structured": {"skills": ["Python"]},
+        },
+    ).json()
+    v2 = alice.post(
+        "/api/resume/versions",
+        json={
+            "kind": "tailored",
+            "label": "Tailored Backend",
+            "target_role": "Backend Intern",
+            "resume_text": "Alice\nSkills\nPython, FastAPI, Docker",
+            "structured": {"skills": ["Python", "FastAPI", "Docker"]},
+            "tailored_summary": "Backend intern",
+        },
+    ).json()
+
+    cmp = alice.get(f"/api/resume/versions/compare?left_id={v1['id']}&right_id={v2['id']}")
+    assert cmp.status_code == 200
+    cd = cmp.json()
+    assert "FastAPI" in cd["skills_added"]
+    assert "Docker" in cd["skills_added"]
+
+    # Restoration endpoint returns preserved original upload and rejects cross-user access
+    restored = alice.get(f"/api/resume/versions/{v1['id']}")
+    assert restored.status_code == 200
+    assert restored.json()["resume_text"] == "Alice\nSkills\nPython"
+    assert bob.get(f"/api/resume/versions/{v1['id']}").status_code == 404
+    assert bob.get(f"/api/resume/versions/compare?left_id={v1['id']}&right_id={v2['id']}").status_code == 404

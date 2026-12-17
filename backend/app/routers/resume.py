@@ -15,6 +15,8 @@ from ..models.schemas import (
     ResumeCompareResponse,
     ResumeDownloadRequest,
     ResumeExtractResponse,
+    ResumePreviewResponse,
+    ResumePreviewSection,
     ResumeStructured,
     ResumeVersionCreate,
     ResumeVersionOut,
@@ -23,6 +25,7 @@ from ..services.ai_service import AIServiceError
 from ..services.docx_service import build_resume_docx
 from ..services.pdf_service import build_resume_pdf
 from ..services.resume_service import (
+    ScannedPDFError,
     assist_resume,
     compare_resume_texts,
     extract_structured_profile,
@@ -95,6 +98,8 @@ async def resume_extract(file: UploadFile = File(...)) -> ResumeExtractResponse:
     if filename.endswith(".pdf") or file.content_type == "application/pdf":
         try:
             text = extract_text_from_pdf(data)
+        except ScannedPDFError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not parse PDF: {type(e).__name__}") from e
     elif filename.endswith(".docx") or (file.content_type in {
@@ -103,9 +108,13 @@ async def resume_extract(file: UploadFile = File(...)) -> ResumeExtractResponse:
     } and filename.endswith(".docx")):
         try:
             text = extract_text_from_docx(data)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Could not parse DOCX: {type(e).__name__}") from e
     elif filename.endswith(".txt") or (file.content_type or "").startswith("text/"):
+        if b"\x00" in data:
+            raise HTTPException(status_code=400, detail="Unsupported binary content in text file. Upload a valid UTF-8 TXT, PDF, or DOCX file.")
         try:
             text = data.decode("utf-8", errors="ignore")
         except Exception:
@@ -117,7 +126,14 @@ async def resume_extract(file: UploadFile = File(...)) -> ResumeExtractResponse:
     if not text:
         raise HTTPException(status_code=400, detail="No text could be extracted from the file")
     structured = extract_structured_profile(text)
-    return ResumeExtractResponse(filename=file.filename or "resume", characters=len(text), text=text[:20000], structured=structured)
+    return ResumeExtractResponse(
+        filename=file.filename or "resume",
+        characters=len(text),
+        text=text[:20000],
+        structured=structured,
+        extraction_method="heuristic",
+        content_type=file.content_type or "",
+    )
 
 
 @router.post("/resume/versions", response_model=ResumeVersionOut)
@@ -193,12 +209,26 @@ def compare_resume_versions(
     except Exception:
         right_b = []
     left_set, right_set = set(left_b), set(right_b)
+    try:
+        left_struct = json.loads(left.structured_json or "{}")
+    except Exception:
+        left_struct = {}
+    try:
+        right_struct = json.loads(right.structured_json or "{}")
+    except Exception:
+        right_struct = {}
+    left_skills = [str(s).strip() for s in (left_struct.get("skills") or []) if str(s).strip()] if isinstance(left_struct, dict) else []
+    right_skills = [str(s).strip() for s in (right_struct.get("skills") or []) if str(s).strip()] if isinstance(right_struct, dict) else []
+    left_skill_keys = {s.lower() for s in left_skills}
+    right_skill_keys = {s.lower() for s in right_skills}
     return ResumeCompareResponse(
         left_id=left.id,
         right_id=right.id,
         left_label=left.label or f"Version {left.id}",
         right_label=right.label or f"Version {right.id}",
         summary_changed=(left.tailored_summary or "").strip() != (right.tailored_summary or "").strip(),
+        skills_added=[s for s in right_skills if s.lower() not in left_skill_keys][:40],
+        skills_removed=[s for s in left_skills if s.lower() not in right_skill_keys][:40],
         added_bullets=[b for b in right_b if b not in left_set][:40],
         removed_bullets=[b for b in left_b if b not in right_set][:40],
         added_lines=text_diff["added_lines"],
@@ -249,6 +279,24 @@ def _verified_resume_sections(profile: Profile, extra: ProfileExtra, payload: Re
     return prioritize_verified_profile_sections(
         source_sections,
         f"{payload.target_role}\n{payload.job_description}",
+    )
+
+
+@router.post("/resume/preview", response_model=ResumePreviewResponse)
+def resume_preview(
+    payload: ResumeDownloadRequest,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> ResumePreviewResponse:
+    profile, extra = _profile_for_download(db, current_user.id)
+    sections = _verified_resume_sections(profile, extra, payload)
+    return ResumePreviewResponse(
+        name=profile.name or "Candidate",
+        email=profile.email or "",
+        phone=extra.phone or "",
+        location=profile.location or "",
+        target_role=payload.target_role or "",
+        sections=[ResumePreviewSection(title=title, content=content) for title, content in sections],
     )
 
 
