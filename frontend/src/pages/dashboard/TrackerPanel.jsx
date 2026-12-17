@@ -724,11 +724,9 @@ export default function TrackerPanel({ state }) {
           </div>
           <div className="tracker-count-row">
             <span className="tracker-count" aria-live="polite">{visibleApps.length} of {(apps || []).length} applications</span>
-            {visibleApps.length > 0 && (
-              <div className="btn-row" style={{ gap: 6 }}>
-                <button className="btn btn-quiet btn-sm" type="button" onClick={() => { setSearch(''); setStatusFilter(''); setCompanyFilter(''); setSourceFilter(''); setDateFrom(''); setDateTo('') }}>Clear filters</button>
-              </div>
-            )}
+            <div className="btn-row" style={{ gap: 6 }}>
+              <button className="btn btn-quiet btn-sm" type="button" onClick={() => { setSearch(''); setStatusFilter(''); setCompanyFilter(''); setSourceFilter(''); setDateFrom(''); setDateTo('') }}>Clear filters</button>
+            </div>
           </div>
         </>
       )}
