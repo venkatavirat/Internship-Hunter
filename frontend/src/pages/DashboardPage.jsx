@@ -1,6 +1,6 @@
 ﻿import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, Target, UserCircle } from '@phosphor-icons/react'
+import { ArrowLeft, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, SignIn, SignOut, Target, UserCircle } from '@phosphor-icons/react'
 import AuthModal from '../components/AuthModal.jsx'
 import Brand from '../components/Brand.jsx'
 import { ErrorMsg } from '../components/Ui.jsx'
@@ -67,6 +67,32 @@ export default function DashboardPage() {
               </span>
               {state.health?.env && <span className="pill pill-quiet">env: {state.health.env}</span>}
               <span className="pill pill-quiet">Free-first</span>
+              {state.currentUser ? (
+                <>
+                  <span className="pill" title={state.currentUser.email}>
+                    <UserCircle size={14} aria-hidden="true" />
+                    {state.currentUser.email}
+                  </span>
+                  <button
+                    className="btn btn-quiet btn-sm"
+                    type="button"
+                    onClick={state.onLogout}
+                    disabled={state.authLoading}
+                  >
+                    <SignOut size={16} aria-hidden="true" /> Sign out
+                  </button>
+                </>
+              ) : (
+                !state.authChecking && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    type="button"
+                    onClick={() => state.openAuthModal()}
+                  >
+                    <SignIn size={16} aria-hidden="true" /> Sign in
+                  </button>
+                )
+              )}
               <Link className="btn btn-quiet btn-sm" to="/">
                 <ArrowLeft size={16} aria-hidden="true" /> Back to site
               </Link>
@@ -122,8 +148,22 @@ export default function DashboardPage() {
         </footer>
       </div>
 
-      {state.authRequired && (
-        <AuthModal authUser={state.authUser} setAuthUser={state.setAuthUser} authPass={state.authPass} setAuthPass={state.setAuthPass} authError={state.authError} authLoading={state.authLoading} onSubmitAuth={state.onSubmitAuth} />
+      {state.authModalOpen && (
+        <AuthModal
+          authMode={state.authMode}
+          setAuthMode={state.setAuthMode}
+          authEmail={state.authEmail}
+          setAuthEmail={state.setAuthEmail}
+          authPass={state.authPass}
+          setAuthPass={state.setAuthPass}
+          authError={state.authError}
+          authPrompt={state.authPrompt}
+          authLoading={state.authLoading}
+          demoAvailable={state.demoAvailable}
+          onSubmitAuth={state.onSubmitAuth}
+          onDemoLogin={state.onDemoLogin}
+          onClose={state.closeAuthModal}
+        />
       )}
     </>
   )

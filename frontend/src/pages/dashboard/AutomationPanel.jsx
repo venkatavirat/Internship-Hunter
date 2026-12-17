@@ -1,5 +1,5 @@
 ﻿import { Play, Pause, Stop, ArrowsClockwise } from '@phosphor-icons/react'
-import { ErrorMsg, InfoMsg, PanelHeader, SuccessMsg } from '../../components/Ui.jsx'
+import { AuthRequiredGate, ErrorMsg, InfoMsg, PanelHeader, SuccessMsg } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
 export default function AutomationPanel({ state }) {
@@ -7,7 +7,29 @@ export default function AutomationPanel({ state }) {
     automation, automationSettings, setAutomationSettings, automationLoading, automationSaving,
     automationErr, automationMsg, loadAutomation, onSaveAutomationSettings, onRunAutomation,
     onPauseAutomation, onResumeAutomation, onStopAutomation,
+    currentUser, authChecking, demoAvailable, authLoading, openAuthModal, onDemoLogin, setTab,
   } = state
+
+  if (!authChecking && !currentUser) {
+    return (
+      <section className="dashboard-panel">
+        <PanelHeader
+          eyebrow="Automation"
+          title="Automation control center"
+          description="Configure safe discovery/evaluation automation for your account."
+        />
+        <AuthRequiredGate
+          title="Sign in to manage personal automation"
+          description="Automation settings, run history, and logs are scoped to your account."
+          onSignIn={() => openAuthModal('Sign in to configure and run discovery automation.')}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      </section>
+    )
+  }
   const s = automationSettings
   const counts = automation?.counts || {}
   const controlState = s.emergency_stop

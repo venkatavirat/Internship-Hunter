@@ -115,12 +115,16 @@ class Settings(BaseSettings):
     frontend_origin: str = "http://localhost:5173"
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 
-    # Auth/session settings (Phase 1). Keep local-dev seeding disabled by default in production.
+    # Auth/session settings. Keep local-dev seeding and demo login disabled by default in code;
+    # enable explicitly in local development .env only (never in production).
     session_cookie_name: str = "ih_session"
     session_ttl_days: int = 14
     session_cookie_secure: bool = False
     session_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     auth_seed_local_dev: bool = False
+    auth_demo_enabled: bool = False
+    auth_demo_email: str = "demo@internshiphunter.local"
+    auth_demo_password: str = ""
     auth_dev_admin_email: str = "admin@internshiphunter.local"
     auth_dev_user_email: str = "user@internshiphunter.local"
     auth_dev_seed_file: str = str(REPO_ROOT / "data" / "dev_seed_credentials.txt")

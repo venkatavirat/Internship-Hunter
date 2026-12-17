@@ -1,6 +1,6 @@
 import { ArrowsClockwise, ListChecks, Trash } from '@phosphor-icons/react'
 import { useMemo, useState } from 'react'
-import { EmptyState, ErrorMsg, PanelHeader } from '../../components/Ui.jsx'
+import { AuthRequiredGate, EmptyState, ErrorMsg, PanelHeader } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
 const STATUSES = ['saved', 'queued', 'manual_review', 'applied', 'interview', 'offer', 'rejected', 'failed']
@@ -17,6 +17,13 @@ export default function TrackerPanel({ state }) {
     deleteApp,
     pendingDeleteId,
     setPendingDeleteId,
+    currentUser,
+    authChecking,
+    demoAvailable,
+    authLoading,
+    openAuthModal,
+    onDemoLogin,
+    setTab,
   } = state
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -27,6 +34,27 @@ export default function TrackerPanel({ state }) {
       && (!needle || [app.title, app.company, app.location, app.notes].some((value) => String(value || '').toLowerCase().includes(needle)))
     ))
   }, [apps, search, statusFilter])
+
+  if (!authChecking && !currentUser) {
+    return (
+      <section className="dashboard-panel">
+        <PanelHeader
+          eyebrow="Tracker"
+          title="Application tracker"
+          description="Keep saved roles, status changes, and notes in one place."
+        />
+        <AuthRequiredGate
+          title="Sign in to view your application tracker"
+          description="Your saved internships, application statuses, and personal notes are protected by your account."
+          onSignIn={() => openAuthModal('Sign in to view and update your tracked applications.')}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      </section>
+    )
+  }
 
   function updateApplicationField(id, field, value) {
     setApps((previous) => previous.map((item) => (item.id === id ? { ...item, [field]: value } : item)))

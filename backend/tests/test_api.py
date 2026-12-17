@@ -33,6 +33,17 @@ init_db()
 client = TestClient(app)
 
 
+def _register_or_login(test_client: TestClient, email: str, password: str) -> dict:
+    res = test_client.post("/api/auth/register", json={"email": email, "password": password})
+    if res.status_code == 409:
+        res = test_client.post("/api/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200, res.text
+    return res.json()["user"]
+
+
+_register_or_login(client, "primary@example.test", "test-pass-12345")
+
+
 def test_restored_schema_contracts_keep_feature_one_and_two_fields_and_validation():
     version = ResumeVersionOut(
         id=1,
@@ -117,17 +128,18 @@ def test_health():
 
 
 def test_optional_basic_auth_protects_data_routes(monkeypatch):
+    anon = TestClient(app)
     monkeypatch.setattr(
         "app.auth.get_settings",
         lambda: SimpleNamespace(app_access_user="e2e", app_access_password="fake-password-123456"),
     )
     token = base64.b64encode(b"e2e:fake-password-123456").decode()
 
-    assert client.get("/api/health").status_code == 200
-    assert client.get("/api/profile").status_code == 401
+    assert anon.get("/api/health").status_code == 200
+    assert anon.get("/api/profile").status_code == 401
     bad = base64.b64encode(b"e2e:wrong").decode()
-    assert client.get("/api/profile", headers={"Authorization": f"Basic {bad}"}).status_code == 401
-    ok = client.get("/api/profile", headers={"Authorization": f"Basic {token}"})
+    assert anon.get("/api/profile", headers={"Authorization": f"Basic {bad}"}).status_code == 401
+    ok = anon.get("/api/profile", headers={"Authorization": f"Basic {token}"})
     assert ok.status_code == 200
     assert "fake-password-123456" not in ok.text
 
@@ -903,6 +915,7 @@ def test_automation_run_queues_manual_review(monkeypatch):
 
 
 def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_settings(monkeypatch):
+    anon = TestClient(app)
     settings = SimpleNamespace(
         automation_secret='test-scheduler-secret',
         app_access_user='dashboard-user',
@@ -924,15 +937,15 @@ def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_setti
         'mode': 'manual_review_only',
     }
 
-    assert client.get('/api/automation/status', headers=scheduler_headers).status_code == 401
-    assert client.post('/api/automation/run', json={'query': 'intern', 'limit': 1}).status_code == 401
-    assert client.post(
+    assert anon.get('/api/automation/status', headers=scheduler_headers).status_code == 401
+    assert anon.post('/api/automation/run', json={'query': 'intern', 'limit': 1}).status_code == 401
+    assert anon.post(
         '/api/automation/run',
         json={'query': 'intern', 'limit': 1},
         headers={'X-Automation-Secret': 'wrong-secret'},
     ).status_code == 401
-    assert client.put('/api/automation/settings', json=payload, headers=scheduler_headers).status_code == 401
-    assert client.put('/api/automation/settings', json=payload, headers=dashboard_headers).status_code == 200
+    assert anon.put('/api/automation/settings', json=payload, headers=scheduler_headers).status_code == 401
+    assert anon.put('/api/automation/settings', json=payload, headers=dashboard_headers).status_code == 200
 
     searches = []
 
@@ -964,7 +977,7 @@ def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_setti
     monkeypatch.setattr('app.services.automation_service.search_jobs_detailed', fake_search)
     monkeypatch.setattr('app.services.automation_service.analyze_job', fake_analyze)
 
-    manual = client.post(
+    manual = anon.post(
         '/api/automation/run',
         json={'query': 'manual backend', 'limit': 1},
         headers=dashboard_headers,
@@ -973,7 +986,7 @@ def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_setti
     assert manual.json()['run']['kind'] == 'manual'
     assert searches == [('manual backend', 1)]
 
-    scheduled = client.post(
+    scheduled = anon.post(
         '/api/automation/run',
         json={'query': 'backend intern', 'limit': 1},
         headers=scheduler_headers,
@@ -986,12 +999,12 @@ def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_setti
     assert run['submitted'] == 0
     assert searches == [('manual backend', 1), ('backend intern', 1)]
 
-    assert client.put(
+    assert anon.put(
         '/api/automation/settings',
         json={**payload, 'enabled': False},
         headers=dashboard_headers,
     ).status_code == 200
-    disabled = client.post(
+    disabled = anon.post(
         '/api/automation/run',
         json={'query': 'backend intern', 'limit': 1},
         headers=scheduler_headers,
@@ -1000,12 +1013,12 @@ def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_setti
     assert disabled['status'] == 'skipped'
     assert searches == [('manual backend', 1), ('backend intern', 1)]
 
-    assert client.put(
+    assert anon.put(
         '/api/automation/settings',
         json={**payload, 'paused': True},
         headers=dashboard_headers,
     ).status_code == 200
-    paused = client.post(
+    paused = anon.post(
         '/api/automation/run',
         json={'query': 'backend intern', 'limit': 1},
         headers=scheduler_headers,
@@ -1284,3 +1297,204 @@ def test_resume_version_create_list_compare():
     assert isinstance(cd["added_lines"], list)
     assert isinstance(cd["removed_lines"], list)
     assert cd["summary_changed"] is True
+
+
+def test_unauthenticated_access_blocked_and_discovery_public():
+    anon = TestClient(app)
+
+    assert anon.get("/api/health").status_code == 200
+    status_res = anon.get("/api/auth/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["authenticated"] is False
+    assert status_res.json()["user"] is None
+
+    search_res = anon.get("/api/jobs/search", params={"q": "", "discover": "false", "limit": 5})
+    assert search_res.status_code == 200
+    assert anon.get("/api/jobs/suggestions", params={"q": "py"}).status_code == 200
+
+    protected_requests = [
+        ("GET", "/api/auth/me", {}),
+        ("GET", "/api/profile", {}),
+        ("PUT", "/api/profile", {"json": {"name": "Blocked"}}),
+        ("GET", "/api/applications", {}),
+        ("POST", "/api/applications", {"json": {"title": "Blocked"}}),
+        ("POST", "/api/analyze", {"json": {"job_description": "A sufficiently long Python internship job description."}}),
+        ("POST", "/api/resume/assist", {"json": {"job_description": "A sufficiently long Python internship job description.", "resume_text": "A sufficiently long resume text with Python."}}),
+        ("POST", "/api/resume/extract", {"files": {"file": ("r.txt", b"Test resume content", "text/plain")}}),
+        ("GET", "/api/resume/versions", {}),
+        ("POST", "/api/resume/tailored-pdf", {"json": {}}),
+        ("GET", "/api/automation/status", {}),
+        ("POST", "/api/automation/run", {"json": {"query": "intern", "limit": 1}}),
+        ("GET", "/api/ai/status", {}),
+        ("GET", "/api/saved-searches", {}),
+        ("POST", "/api/jobs/1/match", {"json": {"use_ai": False}}),
+        ("POST", "/api/jobs/match/batch", {"json": {"job_ids": [1], "use_ai": False}}),
+    ]
+    for method, path, kwargs in protected_requests:
+        resp = anon.request(method, path, **kwargs)
+        assert resp.status_code == 401, f"{method} {path} expected 401, got {resp.status_code}"
+
+
+def test_session_register_login_persistence_and_logout():
+    anon = TestClient(app)
+    email = "session-student@example.test"
+    password = "student-password-123"
+
+    reg = anon.post("/api/auth/register", json={"email": email, "password": password})
+    assert reg.status_code == 200
+    assert reg.json()["user"]["email"] == email
+    assert "password" not in reg.text
+    cookie_val = anon.cookies.get("ih_session")
+    assert cookie_val
+
+    # Session persists across requests (simulated refresh with cookie)
+    refreshed = TestClient(app)
+    refreshed.cookies.set("ih_session", cookie_val)
+    me_res = refreshed.get("/api/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.json()["user"]["email"] == email
+    status_res = refreshed.get("/api/auth/status")
+    assert status_res.status_code == 200
+    assert status_res.json()["authenticated"] is True
+    assert refreshed.get("/api/profile").status_code == 200
+
+    # Logout revokes session token in DB and invalidates subsequent requests
+    out = refreshed.post("/api/auth/logout")
+    assert out.status_code == 200
+    assert refreshed.get("/api/auth/me").status_code == 401
+    assert refreshed.get("/api/profile").status_code == 401
+
+    # Replaying old cookie must fail with 401
+    replay = TestClient(app)
+    replay.cookies.set("ih_session", cookie_val)
+    assert replay.get("/api/auth/me").status_code == 401
+    assert replay.get("/api/profile").status_code == 401
+
+    # Wrong password rejected; valid login restores session
+    assert anon.post("/api/auth/login", json={"email": email, "password": "wrong"}).status_code == 401
+    relogin = anon.post("/api/auth/login", json={"email": email, "password": password})
+    assert relogin.status_code == 200
+    assert anon.get("/api/auth/me").status_code == 200
+
+
+def test_demo_account_development_only_and_preserves_data(monkeypatch, tmp_path):
+    from app.config import Settings
+
+    seed_file = tmp_path / "dev_seed_credentials.txt"
+    disabled_settings = Settings(
+        database_url=os.environ["DATABASE_URL"],
+        app_env="development",
+        auth_demo_enabled=False,
+        auth_dev_seed_file=str(seed_file),
+    )
+    monkeypatch.setattr("app.routers.auth.get_settings", lambda: disabled_settings)
+    monkeypatch.setattr("app.auth.get_settings", lambda: disabled_settings)
+
+    anon = TestClient(app)
+    assert anon.get("/api/auth/status").json()["demo_available"] is False
+    assert anon.post("/api/auth/demo").status_code == 403
+
+    prod_settings = Settings(
+        database_url=os.environ["DATABASE_URL"],
+        app_env="production",
+        auth_demo_enabled=True,
+        auth_dev_seed_file=str(seed_file),
+    )
+    monkeypatch.setattr("app.routers.auth.get_settings", lambda: prod_settings)
+    assert anon.get("/api/auth/status").json()["demo_available"] is False
+    assert anon.post("/api/auth/demo").status_code == 403
+
+    dev_settings = Settings(
+        database_url=os.environ["DATABASE_URL"],
+        app_env="development",
+        auth_demo_enabled=True,
+        auth_demo_email="demo-dev@example.test",
+        auth_dev_seed_file=str(seed_file),
+    )
+    monkeypatch.setattr("app.routers.auth.get_settings", lambda: dev_settings)
+    monkeypatch.setattr("app.auth.get_settings", lambda: dev_settings)
+
+    status_data = anon.get("/api/auth/status").json()
+    assert status_data["demo_available"] is True
+    assert "password" not in str(status_data).lower()
+
+    demo_res = anon.post("/api/auth/demo")
+    assert demo_res.status_code == 200
+    assert demo_res.json()["user"]["email"] == "demo-dev@example.test"
+    assert anon.get("/api/auth/me").status_code == 200
+
+    # Existing demo user data must be preserved across repeated demo logins
+    assert anon.put("/api/profile", json={"name": "Preserved Demo Student", "skills": "Python"}).status_code == 200
+    anon2 = TestClient(app)
+    assert anon2.post("/api/auth/demo").status_code == 200
+    assert anon2.get("/api/profile").json()["name"] == "Preserved Demo Student"
+
+
+def test_cross_user_data_isolation():
+    alice = TestClient(app)
+    bob = TestClient(app)
+
+    _register_or_login(alice, "alice-iso@example.test", "alice-pass-123")
+    _register_or_login(bob, "bob-iso@example.test", "bob-pass-123")
+
+    # Profile isolation
+    assert alice.put("/api/profile", json={"name": "Alice", "skills": "Python, FastAPI"}).status_code == 200
+    assert bob.get("/api/profile").json()["name"] == ""
+    assert bob.put("/api/profile", json={"name": "Bob", "skills": "Java"}).status_code == 200
+    assert alice.get("/api/profile").json()["name"] == "Alice"
+
+    # Application tracker isolation
+    app_res = alice.post("/api/applications", json={"title": "Alice Role", "company": "Acme", "url": "https://example.test/alice-only"})
+    assert app_res.status_code == 200
+    alice_app_id = app_res.json()["id"]
+    assert all(item["id"] != alice_app_id for item in bob.get("/api/applications").json())
+    assert bob.get(f"/api/applications/{alice_app_id}").status_code == 404
+    assert bob.patch(f"/api/applications/{alice_app_id}", json={"status": "applied"}).status_code == 404
+    assert bob.delete(f"/api/applications/{alice_app_id}").status_code == 404
+
+    # Saved search isolation
+    ss_res = alice.post("/api/saved-searches", json={"name": "Alice Search", "query": "python", "filters": {}})
+    assert ss_res.status_code == 200
+    ss_id = ss_res.json()["id"]
+    assert all(item["id"] != ss_id for item in bob.get("/api/saved-searches").json())
+    assert bob.put(f"/api/saved-searches/{ss_id}", json={"name": "Hijack", "query": "java", "filters": {}}).status_code == 404
+    assert bob.delete(f"/api/saved-searches/{ss_id}").status_code == 404
+
+    # Resume version isolation
+    rv_res = alice.post("/api/resume/versions", json={"kind": "uploaded", "label": "Alice CV", "resume_text": "Alice Python resume"})
+    assert rv_res.status_code == 200
+    rv_id = rv_res.json()["id"]
+    assert all(item["id"] != rv_id for item in bob.get("/api/resume/versions").json())
+    assert bob.get(f"/api/resume/versions/{rv_id}").status_code == 404
+
+    # Automation isolation
+    assert alice.put("/api/automation/settings", json={
+        "enabled": True, "paused": False, "emergency_stop": False,
+        "daily_limit": 9, "min_match_score": 80, "allowed_locations": "Remote",
+        "allowed_roles": "Backend", "excluded_companies": "", "mode": "manual_review_only",
+    }).status_code == 200
+    bob_auto = bob.get("/api/automation/status").json()
+    assert bob_auto["settings"]["daily_limit"] != 9
+    assert bob_auto["settings"]["enabled"] is False
+
+    # Match score isolation on same job
+    with db_module.SessionLocal() as db:
+        from app.models.db_models import JobListing
+        job = db.query(JobListing).filter(JobListing.dedupe_key == "iso-job-1").first()
+        if not job:
+            job = JobListing(
+                dedupe_key="iso-job-1", external_id="iso-1", source="remotive",
+                title="Python FastAPI Intern", company="IsoCo", location="Remote",
+                url="https://example.test/iso-1", description="Required: Python and FastAPI.",
+                tags="python,fastapi", required_skills="Python,FastAPI",
+            )
+            db.add(job)
+            db.commit()
+            db.refresh(job)
+        job_id = job.id
+
+    alice_match = alice.post(f"/api/jobs/{job_id}/match", json={"use_ai": False, "force_refresh": True}).json()
+    bob_match = bob.post(f"/api/jobs/{job_id}/match", json={"use_ai": False, "force_refresh": True}).json()
+    assert alice_match["overall_score"] != bob_match["overall_score"]
+    assert "python" in [s.lower() for s in alice_match["matching_skills"]]
+    assert "python" not in [s.lower() for s in bob_match["matching_skills"]]

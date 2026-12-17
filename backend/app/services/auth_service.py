@@ -138,9 +138,13 @@ def get_session_user(db: Session, token: str | None) -> User | None:
     user = db.get(User, session.user_id)
     if not user or not user.is_active:
         return None
-    session.last_seen_at = now
-    db.add(session)
-    db.flush()
+    last_seen = session.last_seen_at
+    if last_seen is not None and last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    if last_seen is None or (now - last_seen) >= timedelta(minutes=5):
+        session.last_seen_at = now
+        db.add(session)
+        db.commit()
     return user
 
 
@@ -236,6 +240,60 @@ def _write_seed_file(path: Path, *, admin_email: str, admin_password: str, user_
         os.chmod(path, 0o600)
     except Exception:
         pass
+
+
+def is_demo_login_enabled(settings: Settings) -> bool:
+    return (
+        bool(getattr(settings, 'auth_demo_enabled', False))
+        and getattr(settings, 'app_env', 'development').lower() != 'production'
+    )
+
+
+def ensure_demo_user(db: Session, settings: Settings) -> tuple[User, str | None]:
+    if not is_demo_login_enabled(settings):
+        raise ValueError('Demo account is disabled')
+    demo_email = normalize_email(getattr(settings, 'auth_demo_email', '')) or 'demo@internshiphunter.local'
+    configured_pw = (getattr(settings, 'auth_demo_password', '') or '').strip()
+    user = get_user_by_email(db, demo_email)
+    generated_pw: str | None = None
+
+    if not user:
+        password = configured_pw or secrets.token_urlsafe(18)
+        if not configured_pw:
+            generated_pw = password
+        user = create_user(db, email=demo_email, password=password, role='user')
+    else:
+        ensure_profile_for_user(db, user)
+        if configured_pw and not verify_password(configured_pw, user.password_hash, user.password_salt):
+            pw_hash, salt = hash_password(configured_pw)
+            user.password_hash = pw_hash
+            user.password_salt = salt
+            db.add(user)
+
+    # Preserve legacy pre-auth single-user records when no other users own data yet.
+    if db.query(User).filter(User.id != user.id).count() == 0:
+        _attach_orphans_to_user(db, user.id)
+
+    if generated_pw:
+        seed_path = Path(getattr(settings, 'auth_dev_seed_file', str(REPO_ROOT / 'data' / 'dev_seed_credentials.txt')))
+        demo_seed_path = seed_path.with_name('dev_demo_credentials.txt')
+        demo_seed_path.parent.mkdir(parents=True, exist_ok=True)
+        content = (
+            '# Local development demo credentials (generated). Do not commit.\n'
+            f'DEMO_EMAIL={demo_email}\n'
+            f'DEMO_PASSWORD={generated_pw}\n'
+        )
+        tmp = demo_seed_path.with_suffix('.txt.tmp')
+        tmp.write_text(content, encoding='utf-8')
+        os.replace(tmp, demo_seed_path)
+        try:
+            os.chmod(demo_seed_path, 0o600)
+        except Exception:
+            pass
+
+    db.commit()
+    db.refresh(user)
+    return user, generated_pw
 
 
 def seed_local_dev_users_and_attach_orphans(db: Session, settings: Settings) -> dict[str, str]:

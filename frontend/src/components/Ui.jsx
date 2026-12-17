@@ -1,4 +1,4 @@
-import { Article, CheckCircle, Info, WarningCircle } from '@phosphor-icons/react'
+import { Article, CheckCircle, Info, LockKey, MagnifyingGlass, Sparkle, WarningCircle } from '@phosphor-icons/react'
 
 export function ErrorMsg({ error }) {
   if (!error) return null
@@ -63,6 +63,41 @@ export function PanelHeader({ eyebrow, title, description, action }) {
         {description && <p className="body-6 panel-description">{description}</p>}
       </div>
       {action}
+    </div>
+  )
+}
+
+export function AuthRequiredGate({
+  title = 'Sign in to access this workspace',
+  description = 'Your personal profile, Job Fit analysis, resume versions, and application tracker are protected by your account.',
+  onSignIn,
+  onDemoLogin,
+  demoAvailable = false,
+  onBrowseDiscover,
+  authLoading = false,
+}) {
+  return (
+    <div className="auth-gate">
+      <div className="modal-icon" aria-hidden="true"><LockKey size={24} /></div>
+      <h3 className="heading-5">{title}</h3>
+      <p className="body-6 muted">{description}</p>
+      <div className="btn-row">
+        <button className="btn btn-primary" type="button" onClick={onSignIn} disabled={authLoading}>
+          Sign in or create account
+        </button>
+        {demoAvailable && (
+          <button className="btn btn-secondary" type="button" onClick={onDemoLogin} disabled={authLoading}>
+            <Sparkle size={18} aria-hidden="true" />
+            {authLoading ? 'Signing in...' : 'Try demo account (Dev)'}
+          </button>
+        )}
+        {onBrowseDiscover && (
+          <button className="btn btn-quiet" type="button" onClick={onBrowseDiscover}>
+            <MagnifyingGlass size={18} aria-hidden="true" />
+            Browse public Discover jobs
+          </button>
+        )}
+      </div>
     </div>
   )
 }

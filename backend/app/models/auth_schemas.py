@@ -38,3 +38,9 @@ class LoginRequest(BaseModel):
 
 class AuthResponse(BaseModel):
     user: UserOut
+
+
+class AuthStatusResponse(BaseModel):
+    authenticated: bool
+    user: UserOut | None = None
+    demo_available: bool = False

@@ -249,12 +249,14 @@ def init_db() -> None:
     _ensure_sqlite_columns()
     _ensure_user_ownership_columns()
     _ensure_match_result_schema()
-    # Seed local-dev users and attach legacy orphan data only when explicitly enabled.
+    # Seed local-dev/demo users and attach legacy orphan data only when explicitly enabled.
     try:
-        from .services.auth_service import seed_local_dev_users_and_attach_orphans
+        from .services.auth_service import ensure_demo_user, is_demo_login_enabled, seed_local_dev_users_and_attach_orphans
 
         settings = get_settings()
         with SessionLocal() as db:
             seed_local_dev_users_and_attach_orphans(db, settings)
+            if is_demo_login_enabled(settings):
+                ensure_demo_user(db, settings)
     except Exception:
         logger.exception("Auth seed/orphan attachment step failed")

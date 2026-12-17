@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, AuthRequiredError, clearApiCredentials, setApiCredentials } from '../api.js'
+import { api, AuthRequiredError } from '../api.js'
 
 const emptyProfile = {
   name: '',
@@ -89,10 +89,15 @@ function automationSettingsToForm(settings = {}) {
 export function useDashboardState(setTab) {
   const [health, setHealth] = useState(null)
   const [healthError, setHealthError] = useState('')
-  const [authRequired, setAuthRequired] = useState(false)
-  const [authUser, setAuthUser] = useState('')
+  const [currentUser, setCurrentUser] = useState(null)
+  const [authChecking, setAuthChecking] = useState(true)
+  const [demoAvailable, setDemoAvailable] = useState(false)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [authMode, setAuthMode] = useState('login')
+  const [authEmail, setAuthEmail] = useState('')
   const [authPass, setAuthPass] = useState('')
   const [authError, setAuthError] = useState('')
+  const [authPrompt, setAuthPrompt] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const authEpochRef = useRef(0)
 
@@ -174,6 +179,51 @@ export function useDashboardState(setTab) {
   const [aiStatusLoading, setAiStatusLoading] = useState(false)
   const [aiStatusErr, setAiStatusErr] = useState('')
 
+  const openAuthModal = useCallback((prompt = '', mode = 'login') => {
+    setAuthError('')
+    setAuthPrompt(prompt)
+    setAuthMode(mode)
+    setAuthModalOpen(true)
+  }, [])
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false)
+    setAuthError('')
+    setAuthPrompt('')
+  }, [])
+
+  const resetPrivateState = useCallback(() => {
+    matchRequestVersionRef.current += 1
+    appsLoadVersionRef.current += 1
+    setProfile(emptyProfile)
+    setProfileMsg('')
+    setProfileErr('')
+    setApps([])
+    setAppsErr('')
+    setMatchResults({})
+    setMatchErrors({})
+    setMatchLoadingIds({})
+    setBatchMatching(false)
+    setSavedSearches([])
+    setAnalysis(null)
+    setAnalyzeErr('')
+    setAnalyzeResume('')
+    setAnalyzeSkills('')
+    setAnalyzeInterests('')
+    setResumeResult(null)
+    setResumeVersions([])
+    setResumeVersionsErr('')
+    setResumeCompare(null)
+    setResumeCompareLeft('')
+    setResumeCompareRight('')
+    setAutomation(null)
+    setAutomationSettings(defaultAutomationSettings)
+    setAutomationErr('')
+    setAutomationMsg('')
+    setAiStatusDetail(null)
+    setAiStatusErr('')
+  }, [])
+
   const handleApiError = useCallback((error, setError, epoch) => {
     if (epoch !== undefined && epoch !== authEpochRef.current) return
     const needsAuth = error instanceof AuthRequiredError
@@ -181,7 +231,9 @@ export function useDashboardState(setTab) {
       || error?.status === 401
       || error?.message === 'Authentication required'
     if (needsAuth) {
-      setAuthRequired(true)
+      setCurrentUser(null)
+      setAuthPrompt('Sign in to access your saved profile, Job Fit analysis, and applications.')
+      setAuthModalOpen(true)
       return
     }
     if (setError) setError(error.message)
@@ -300,38 +352,105 @@ export function useDashboardState(setTab) {
     }
   }, [handleApiError])
 
-  useEffect(() => {
-    api.health().then(setHealth).catch((error) => setHealthError(error.message))
-    loadProfile()
-    loadApps()
-    loadAutomation()
-    loadAiStatus()
-    loadSavedSearches()
+  const loadWorkspaceData = useCallback(async () => {
+    await Promise.all([
+      loadProfile(),
+      loadApps(),
+      loadAutomation(),
+      loadAiStatus(),
+      loadSavedSearches(),
+    ])
   }, [loadProfile, loadApps, loadAutomation, loadAiStatus, loadSavedSearches])
+
+  useEffect(() => {
+    let active = true
+    api.health().then((data) => {
+      if (active) setHealth(data)
+    }).catch((error) => {
+      if (active) setHealthError(error.message)
+    })
+
+    api.authStatus()
+      .then(async (status) => {
+        if (!active) return
+        setDemoAvailable(Boolean(status?.demo_available))
+        if (status?.authenticated && status?.user) {
+          setCurrentUser(status.user)
+          await loadWorkspaceData()
+        } else {
+          setCurrentUser(null)
+        }
+      })
+      .catch(() => {
+        if (active) setCurrentUser(null)
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false)
+      })
+
+    return () => { active = false }
+  }, [loadWorkspaceData])
+
+  function requireSignedIn(prompt) {
+    if (currentUser) return true
+    openAuthModal(prompt)
+    return false
+  }
+
+  async function completeSessionAuth(user) {
+    authEpochRef.current += 1
+    setCurrentUser(user)
+    setAuthModalOpen(false)
+    setAuthPass('')
+    setAuthError('')
+    setAuthPrompt('')
+    await loadWorkspaceData()
+  }
 
   async function onSubmitAuth(event) {
     event.preventDefault()
-    if (!authUser || !authPass) {
-      setAuthError('Enter both username and password.')
+    if (!authEmail.trim() || !authPass) {
+      setAuthError('Enter both email and password.')
       return
     }
     setAuthLoading(true)
     setAuthError('')
-    setApiCredentials(authUser, authPass)
-    authEpochRef.current += 1
-    const profileOk = await loadProfile()
-    const appsOk = await loadApps()
-    const autoOk = await loadAutomation()
-    const aiOk = await loadAiStatus()
-    setAuthLoading(false)
-    if (profileOk && appsOk && autoOk && aiOk) {
-      setAuthRequired(false)
-      setAuthPass('')
-      setAuthError('')
-    } else {
-      clearApiCredentials()
+    try {
+      const data = authMode === 'register'
+        ? await api.register({ email: authEmail.trim(), password: authPass })
+        : await api.login({ email: authEmail.trim(), password: authPass })
+      await completeSessionAuth(data.user)
+    } catch (error) {
+      setAuthError(error.message || 'Authentication failed.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  async function onDemoLogin() {
+    setAuthLoading(true)
+    setAuthError('')
+    try {
+      const data = await api.demoLogin()
+      await completeSessionAuth(data.user)
+    } catch (error) {
+      setAuthError(error.message || 'Demo login is unavailable.')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  async function onLogout() {
+    setAuthLoading(true)
+    try {
+      await api.logout()
+    } catch {
+      // Even if cookie was already expired, clear local client state.
+    } finally {
       authEpochRef.current += 1
-      setAuthError('Sign in failed. Check your username and password.')
+      setCurrentUser(null)
+      resetPrivateState()
+      setAuthLoading(false)
     }
   }
 
@@ -377,6 +496,7 @@ export function useDashboardState(setTab) {
   }
 
   async function onMatchJob(job, forceRefresh = false) {
+    if (!requireSignedIn('Sign in to compute and save personalized Job Fit scores against your profile.')) return
     const key = matchJobKey(job)
     const dbId = job?.db_id
     if (!key || !dbId) {
@@ -405,6 +525,7 @@ export function useDashboardState(setTab) {
   }
 
   async function onMatchVisibleJobs(forceRefresh = false) {
+    if (!requireSignedIn('Sign in to match visible listings against your saved profile.')) return
     const ids = [...new Set(jobs.map((job) => job.db_id).filter(Boolean))]
     if (ids.length === 0) {
       setMatchErrors((prev) => ({ ...prev, visible: 'No persisted visible jobs to match.' }))
@@ -480,7 +601,7 @@ export function useDashboardState(setTab) {
       if (requestVersion !== searchRequestVersionRef.current) return
       const visibleJobs = data.results || []
       setJobs(visibleJobs)
-      void loadPersistedMatches(visibleJobs)
+      if (currentUser) void loadPersistedMatches(visibleJobs)
       setJobsSearched(data.query || q)
       setJobWarnings(data.warnings || [])
       setSourceStatuses(data.source_statuses || [])
@@ -499,6 +620,7 @@ export function useDashboardState(setTab) {
   }
 
   async function onSaveSearch() {
+    if (!requireSignedIn('Sign in to save searches to your account.')) return
     const name = window.prompt('Name this saved search:', query.trim() || 'Saved search')
     if (!name) return
     try {
@@ -558,6 +680,7 @@ export function useDashboardState(setTab) {
   }
 
   async function saveJob(job) {
+    if (!requireSignedIn('Sign in to save opportunities to your personal application tracker.')) return
     if (savingJobId === job.id) return
     setSavingJobId(job.id)
     setAppsErr('')
@@ -586,6 +709,7 @@ export function useDashboardState(setTab) {
 
   async function onAnalyze(event) {
     event.preventDefault()
+    if (!requireSignedIn('Sign in to run Job Fit analysis.')) return
     if (jdText.trim().length < 20) {
       setAnalyzeErr('Paste a job description of at least 20 characters.')
       return
@@ -906,7 +1030,9 @@ export function useDashboardState(setTab) {
     setTab,
     health, healthError, aiStatus,
     aiStatusDetail, aiStatusLoading, aiStatusErr, loadAiStatus,
-    authRequired, authUser, setAuthUser, authPass, setAuthPass, authError, authLoading, onSubmitAuth,
+    currentUser, authChecking, demoAvailable,
+    authModalOpen, authMode, setAuthMode, authEmail, setAuthEmail, authPass, setAuthPass,
+    authError, authPrompt, authLoading, openAuthModal, closeAuthModal, onSubmitAuth, onDemoLogin, onLogout,
     profile, setProfile, profileMsg, profileErr, profileSaving, onSaveProfile,
     query, setQuery, jobSuggestions, suggestionErr, roleSuggestions: ROLE_SUGGESTIONS, sourceStatuses,
     jobs, jobsLoading, jobsErr, jobWarnings, jobsSearched, hasSearched, savingJobId, onSearch, prepareJobAnalysis, saveJob,

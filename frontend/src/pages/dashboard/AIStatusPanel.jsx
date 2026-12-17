@@ -1,5 +1,5 @@
 import { ArrowsClockwise, CheckCircle, WarningCircle, XCircle } from '@phosphor-icons/react'
-import { ErrorMsg, InfoMsg, PanelHeader } from '../../components/Ui.jsx'
+import { AuthRequiredGate, ErrorMsg, InfoMsg, PanelHeader } from '../../components/Ui.jsx'
 import { formatDate } from '../../lib/format.js'
 
 function statusBadge(state) {
@@ -11,7 +11,31 @@ function statusBadge(state) {
 }
 
 export default function AIStatusPanel({ state }) {
-  const { aiStatusDetail: data, aiStatusLoading, aiStatusErr, loadAiStatus } = state
+  const {
+    aiStatusDetail: data, aiStatusLoading, aiStatusErr, loadAiStatus,
+    currentUser, authChecking, demoAvailable, authLoading, openAuthModal, onDemoLogin, setTab,
+  } = state
+
+  if (!authChecking && !currentUser) {
+    return (
+      <section className="dashboard-panel">
+        <PanelHeader
+          eyebrow="AI status"
+          title="Free AI provider status"
+          description="View non-secret provider availability, daily free-tier limits, and diagnostics."
+        />
+        <AuthRequiredGate
+          title="Sign in to inspect AI provider diagnostics"
+          description="Provider diagnostics and usage metrics are available once signed in. Public Job Discovery remains open without signing in."
+          onSignIn={() => openAuthModal('Sign in to view AI provider configuration and usage status.')}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      </section>
+    )
+  }
   const providers = data?.providers || {}
   const usage = data?.usage || {}
 

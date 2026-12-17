@@ -1,5 +1,5 @@
 import { Sparkle, Target } from '@phosphor-icons/react'
-import { EmptyState, ErrorMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
+import { AuthRequiredGate, EmptyState, ErrorMsg, PanelHeader, SkeletonList } from '../../components/Ui.jsx'
 import { scoreClass } from '../../lib/format.js'
 
 function ResultBlock({ title, items }) {
@@ -29,7 +29,35 @@ export default function AnalyzePanel({ state }) {
     analyzeErr,
     onAnalyze,
     saveAnalysisToTracker,
+    currentUser,
+    authChecking,
+    demoAvailable,
+    authLoading,
+    openAuthModal,
+    onDemoLogin,
+    setTab,
   } = state
+
+  if (!authChecking && !currentUser) {
+    return (
+      <section className="dashboard-panel">
+        <PanelHeader
+          eyebrow="Analyze match"
+          title="Analyze job fit"
+          description="Paste a job description and compare it against your profile and resume."
+        />
+        <AuthRequiredGate
+          title="Sign in to run Job Fit analysis"
+          description="Job Fit analysis evaluates opportunities against your personal profile and resume. Sign in or try the demo account to continue."
+          onSignIn={() => openAuthModal('Sign in to analyze how well an internship matches your profile.')}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      </section>
+    )
+  }
 
   return (
     <section className="dashboard-panel">

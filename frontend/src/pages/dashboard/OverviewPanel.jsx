@@ -1,5 +1,5 @@
 import { Briefcase, ListChecks, MagnifyingGlass, Target, UserCircle } from '@phosphor-icons/react'
-import { PanelHeader } from '../../components/Ui.jsx'
+import { AuthRequiredGate, PanelHeader } from '../../components/Ui.jsx'
 
 function profileCompleteness(profile) {
   const fields = [
@@ -16,7 +16,10 @@ function profileCompleteness(profile) {
 }
 
 export default function OverviewPanel({ state }) {
-  const { profile, apps, jobs, matchResults, aiStatus, setTab } = state
+  const {
+    profile, apps, jobs, matchResults, aiStatus, setTab,
+    currentUser, authChecking, demoAvailable, authLoading, openAuthModal, onDemoLogin,
+  } = state
   const scoreCount = Object.values(matchResults || {}).filter((match) => match?.overall_score !== undefined).length
   const completeness = profileCompleteness(profile)
   const activeApps = (apps || []).filter((app) => !['rejected', 'failed'].includes(app.status)).length
@@ -26,9 +29,23 @@ export default function OverviewPanel({ state }) {
     <section className="dashboard-panel overview-panel">
       <PanelHeader
         eyebrow="Overview"
-        title="Good to see you"
-        description="Keep your profile, discovery, matches, and application activity moving in one workspace."
+        title={currentUser ? `Welcome back` : 'Internship Hunter workspace'}
+        description={currentUser
+          ? `Signed in as ${currentUser.email}. Keep your profile, discovery, matches, and application activity moving in one workspace.`
+          : 'Browse public internships in Discover right away, or sign in to unlock Job Fit analysis, your saved profile, resume tailoring, and application tracking.'}
       />
+
+      {!authChecking && !currentUser && (
+        <AuthRequiredGate
+          title="Sign in to unlock your personal workspace"
+          description="Job Discovery works without an account. Sign in, create an account, or use the local dev demo account to save your profile, run Job Fit analysis, and track applications."
+          onSignIn={() => openAuthModal()}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      )}
 
       <div className="stats overview-stats">
         <button className="stat overview-stat" type="button" onClick={() => setTab('profile')}>

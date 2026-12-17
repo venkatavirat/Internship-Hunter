@@ -1,5 +1,5 @@
 import { Briefcase, FileText, UserCircle } from '@phosphor-icons/react'
-import { ErrorMsg, PanelHeader, SuccessMsg } from '../../components/Ui.jsx'
+import { AuthRequiredGate, ErrorMsg, PanelHeader, SuccessMsg } from '../../components/Ui.jsx'
 
 export default function ProfilePanel({ state }) {
   const {
@@ -9,7 +9,35 @@ export default function ProfilePanel({ state }) {
     profileErr,
     profileSaving,
     onSaveProfile,
+    currentUser,
+    authChecking,
+    demoAvailable,
+    authLoading,
+    openAuthModal,
+    onDemoLogin,
+    setTab,
   } = state
+
+  if (!authChecking && !currentUser) {
+    return (
+      <section className="dashboard-panel">
+        <PanelHeader
+          eyebrow="Profile"
+          title="Your profile"
+          description="Save your education, skills, projects, and resume text for personalized matching."
+        />
+        <AuthRequiredGate
+          title="Sign in to manage your career profile"
+          description="Your profile information is private to your account. Sign in to edit and save your details."
+          onSignIn={() => openAuthModal('Sign in to view and save your career profile.')}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      </section>
+    )
+  }
   const fields = [profile.name, profile.email, profile.location, profile.education, profile.skills, profile.interests, profile.resume_text]
   const completeness = Math.round((fields.filter((value) => String(value || '').trim()).length / fields.length) * 100)
 

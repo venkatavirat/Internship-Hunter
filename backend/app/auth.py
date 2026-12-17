@@ -67,31 +67,9 @@ def require_app_auth(
     request: Request,
     credentials: HTTPBasicCredentials | None = Depends(security),
     db: Session = Depends(get_db),
-) -> User | None:
-    """Primary API auth dependency.
-
-    - Session cookie auth (Phase 1) is accepted.
-    - Legacy Basic auth remains accepted for compatibility when configured.
-    - If neither auth mechanism is configured, access remains open for local dev.
-    """
-    settings = get_settings()
-    session_user = get_current_user_optional(request, db)
-    if session_user:
-        return session_user
-
-    legacy_user = _legacy_basic_admin_user(credentials, db)
-    if legacy_user:
-        return legacy_user
-
-    has_legacy = bool(settings.app_access_user and settings.app_access_password)
-    has_session_mode = bool(getattr(settings, "auth_seed_local_dev", False))
-    if not has_legacy and not has_session_mode:
-        # Preserve old local-dev no-auth behavior when auth is not configured.
-        return None
-    # If auth is configured in any supported mode, require valid credentials.
-    if has_legacy or has_session_mode:
-        raise _unauthorized()
-    return None
+) -> User:
+    """Require an authenticated user via session cookie or configured Basic auth."""
+    return require_authenticated_user(request=request, credentials=credentials, db=db)
 
 
 def require_authenticated_user(
@@ -99,27 +77,17 @@ def require_authenticated_user(
     credentials: HTTPBasicCredentials | None = Depends(security),
     db: Session = Depends(get_db),
 ) -> User:
-    settings = get_settings()
+    """Enforce session-cookie (or configured legacy Basic) authentication.
+
+    Never auto-authenticates unauthenticated requests as a default user.
+    """
     session_user = get_current_user_optional(request, db)
     if session_user:
         return session_user
     legacy_user = _legacy_basic_admin_user(credentials, db)
     if legacy_user:
         return legacy_user
-    # If no auth configured at all, keep a stable local-dev user by creating/using the normal dev user? No.
-    # Instead preserve explicit 401 to enforce Phase 1 behavior when session mode is enabled.
-    if settings.app_access_user or settings.app_access_password or getattr(settings, "auth_seed_local_dev", False):
-        raise _unauthorized()
-    # No-auth local mode: map to/create a deterministic local user record so scoped endpoints work.
-    from .services.auth_service import get_user_by_email, create_user
-
-    email = normalize_email(getattr(settings, "auth_dev_user_email", "local@internshiphunter.local")) or "local@internshiphunter.local"
-    user = get_user_by_email(db, email)
-    if not user:
-        user = create_user(db, email=email, password="local-dev-password", role="user")
-        db.commit()
-        db.refresh(user)
-    return user
+    raise _unauthorized()
 
 
 def auth_or_automation_secret(
@@ -128,7 +96,7 @@ def auth_or_automation_secret(
     request: Request | None = None,
     db: Session | None = None,
 ) -> tuple[bool, User | None]:
-    """Allow scheduler secret OR authenticated session/legacy/local user.
+    """Allow scheduler secret OR authenticated session/legacy user.
 
     Returns (is_scheduled, user_or_none).
     """
@@ -139,10 +107,7 @@ def auth_or_automation_secret(
     if request is not None and db is not None:
         user = require_authenticated_user(request=request, credentials=credentials, db=db)
         return False, user
-    if automation_secret and not (settings.app_access_user and settings.app_access_password):
-        raise _unauthorized()
-    require_app_auth_simple(credentials)
-    return False, None
+    raise _unauthorized()
 
 
 def require_app_auth_simple(credentials: HTTPBasicCredentials | None = Depends(security)) -> None:

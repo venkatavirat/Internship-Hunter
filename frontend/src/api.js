@@ -1,8 +1,6 @@
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 const DEFAULT_TIMEOUT_MS = 90000;
 
-let credentialsHeader = '';
-
 export class AuthRequiredError extends Error {
   constructor(message = 'Authentication required') {
     super(message);
@@ -11,25 +9,16 @@ export class AuthRequiredError extends Error {
   }
 }
 
-export function setApiCredentials(username, password) {
-  if (!username || !password) {
-    credentialsHeader = '';
-    return;
-  }
-  credentialsHeader = `Basic ${btoa(`${username}:${password}`)}`;
-}
-
-export function clearApiCredentials() {
-  credentialsHeader = '';
-}
-
-function authHeaders() {
-  return credentialsHeader ? { Authorization: credentialsHeader } : {};
-}
-
 function normalizeError(data, status) {
   const detail = data && (data.detail || data.message);
   if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0];
+    if (typeof first === 'string') return first;
+    if (first && typeof first === 'object' && first.msg) {
+      return `${first.msg}${first.loc ? ` (${first.loc.join('.')})` : ''}`;
+    }
+  }
   if (detail && typeof detail === 'object') {
     const msg = detail.msg || detail.message;
     if (msg) return `${msg}${detail.loc ? ` (${detail.loc.join('.')})` : ''}`;
@@ -46,14 +35,15 @@ async function request(path, options = {}) {
 
   try {
     const res = await fetch(`${API_BASE}${path}`, {
+      credentials: 'include',
       ...options,
-      headers: { ...headers, ...authHeaders(), ...(options.headers || {}) },
+      headers: { ...headers, ...(options.headers || {}) },
       signal: controller.signal,
     });
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-    if (res.status === 401) throw new AuthRequiredError();
+    if (res.status === 401) throw new AuthRequiredError(normalizeError(data, 401));
     if (!res.ok) throw new Error(normalizeError(data, res.status));
     return data;
   } catch (err) {
@@ -67,6 +57,12 @@ async function request(path, options = {}) {
 
 export const api = {
   health: () => request('/health'),
+  authStatus: () => request('/auth/status'),
+  me: () => request('/auth/me'),
+  login: (payload) => request('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  register: (payload) => request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  demoLogin: () => request('/auth/demo', { method: 'POST' }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
   getProfile: () => request('/profile'),
   saveProfile: (payload) => request('/profile', { method: 'PUT', body: JSON.stringify(payload) }),
   searchJobs: (q, opts = {}) => {
@@ -107,14 +103,14 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE}/resume/extract`, {
         method: 'POST',
+        credentials: 'include',
         body: form,
-        headers: authHeaders(),
         signal: controller.signal,
       });
       const text = await res.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-      if (res.status === 401) throw new AuthRequiredError();
+      if (res.status === 401) throw new AuthRequiredError(normalizeError(data, 401));
       if (!res.ok) throw new Error(normalizeError(data, res.status));
       return data;
     } catch (err) {
@@ -145,7 +141,8 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE}/resume/tailored-pdf`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
@@ -172,7 +169,8 @@ export const api = {
     try {
       const res = await fetch(`${API_BASE}/resume/tailored-docx`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: controller.signal,
       });

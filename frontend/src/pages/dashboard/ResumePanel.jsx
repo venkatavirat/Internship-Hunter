@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { DownloadSimple, FileDoc, FileText, FloppyDisk, GitDiff, UploadSimple } from '@phosphor-icons/react'
-import { EmptyState, ErrorMsg, InfoMsg, PanelHeader, SuccessMsg, SkeletonList } from '../../components/Ui.jsx'
+import { AuthRequiredGate, EmptyState, ErrorMsg, InfoMsg, PanelHeader, SuccessMsg, SkeletonList } from '../../components/Ui.jsx'
 
 export default function ResumePanel({ state }) {
   const {
@@ -37,9 +37,39 @@ export default function ResumePanel({ state }) {
     resumeCompare,
     resumeCompareLoading,
     compareSelectedVersions,
+    currentUser,
+    authChecking,
+    demoAvailable,
+    authLoading,
+    openAuthModal,
+    onDemoLogin,
+    setTab,
   } = state
 
-  useEffect(() => { loadResumeVersions?.() }, [loadResumeVersions])
+  useEffect(() => {
+    if (currentUser) loadResumeVersions?.()
+  }, [currentUser, loadResumeVersions])
+
+  if (!authChecking && !currentUser) {
+    return (
+      <section className="dashboard-panel">
+        <PanelHeader
+          eyebrow="Resume"
+          title="Resume & profile extraction"
+          description="Upload a resume, save versions, tailor for a job, and export PDF/DOCX."
+        />
+        <AuthRequiredGate
+          title="Sign in to access your resume workspace"
+          description="Uploaded resumes, saved versions, and tailored exports belong privately to your account."
+          onSignIn={() => openAuthModal('Sign in to upload, tailor, and export your resume.')}
+          onDemoLogin={onDemoLogin}
+          demoAvailable={demoAvailable}
+          onBrowseDiscover={() => setTab('discover')}
+          authLoading={authLoading}
+        />
+      </section>
+    )
+  }
 
   return (
     <section className="dashboard-panel" aria-busy={resumeLoading || resumeUploadLoading || resumeDownloading}>
