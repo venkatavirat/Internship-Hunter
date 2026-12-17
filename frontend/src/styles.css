@@ -4232,3 +4232,241 @@ tbody tr:last-child td {
     align-self: auto;
   }
 }
+
+/* Application lifecycle: tracker, Kanban, detail timeline, CSV import, email sync */
+.tracker-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.tracker-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.tracker-count-row,
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 14px;
+  flex-wrap: wrap;
+}
+
+.pagination-bar {
+  justify-content: center;
+}
+
+.tracker-followup-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.followup-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--info);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.followup-item.is-overdue {
+  border-left-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.tracker-import-card {
+  margin-bottom: 16px;
+}
+
+.tracker-import-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+.import-preview {
+  margin-top: 14px;
+}
+
+.tracker-detail-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px 16px;
+  overflow-y: auto;
+  background: rgba(17, 17, 16, 0.5);
+  backdrop-filter: blur(4px);
+}
+
+.tracker-detail-modal {
+  width: min(980px, 100%);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+}
+
+.tracker-detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.tracker-detail-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.tracker-timeline {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.timeline-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.timeline-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+}
+
+.kanban-board {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 12px;
+  align-items: flex-start;
+}
+
+.kanban-column {
+  flex: 0 0 250px;
+  min-height: 140px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface-2);
+}
+
+.kanban-column-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.kanban-column-body {
+  display: grid;
+  gap: 8px;
+}
+
+.kanban-card {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.kanban-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kanban-overdue {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.email-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.email-provider-card,
+.email-account-card,
+.email-review-card,
+.email-settings-card {
+  padding: 16px;
+}
+
+.email-review-top,
+.email-extracted-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.email-extracted-row {
+  margin-top: 10px;
+  justify-content: flex-start;
+}
+
+.email-snippet {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.email-settings-card {
+  margin-top: 18px;
+}
+
+@media (max-width: 760px) {
+  .tracker-detail-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tracker-detail-modal {
+    padding: 16px;
+  }
+
+  .tracker-detail-header {
+    flex-direction: column;
+  }
+
+  .followup-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .tracker-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

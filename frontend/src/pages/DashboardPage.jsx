@@ -1,6 +1,6 @@
 ﻿import { useCallback, useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, SignIn, SignOut, SquaresFour, Target, UserCircle } from '@phosphor-icons/react'
+import { ArrowLeft, Envelope, FileText, ListChecks, MagnifyingGlass, Robot, ShieldCheck, SignIn, SignOut, SquaresFour, Target, UserCircle } from '@phosphor-icons/react'
 import AuthModal from '../components/AuthModal.jsx'
 import Brand from '../components/Brand.jsx'
 import { ErrorMsg } from '../components/Ui.jsx'
@@ -11,6 +11,7 @@ import ProfilePanel from './dashboard/ProfilePanel.jsx'
 import ResumePanel from './dashboard/ResumePanel.jsx'
 import TrackerPanel from './dashboard/TrackerPanel.jsx'
 import AutomationPanel from './dashboard/AutomationPanel.jsx'
+import EmailPanel from './dashboard/EmailPanel.jsx'
 import AIStatusPanel from './dashboard/AIStatusPanel.jsx'
 import OverviewPanel from './dashboard/OverviewPanel.jsx'
 
@@ -39,6 +40,7 @@ const NAV_GROUPS = [
   {
     label: 'Preferences',
     items: [
+      { id: 'emails', label: 'Email sync', icon: Envelope },
       { id: 'automation', label: 'Automation', icon: Robot },
       { id: 'ai', label: 'AI & providers', icon: ShieldCheck },
     ],
@@ -69,10 +71,12 @@ export default function DashboardPage() {
 
   const state = useDashboardState(setTab)
   const pendingReviewCount = state.automation?.pending_review_count ?? 0
+  const emailReviewCount = state.emailOverview?.needs_review_count ?? 0
   const activeAppsCount = (state.apps || []).filter((a) => !['rejected', 'withdrawn', 'failed'].includes(a.status)).length
 
   function navBadge(id) {
     if (id === 'automation' && pendingReviewCount > 0) return pendingReviewCount
+    if (id === 'emails' && emailReviewCount > 0) return emailReviewCount
     if (id === 'tracker' && activeAppsCount > 0) return activeAppsCount
     return 0
   }
@@ -163,6 +167,7 @@ export default function DashboardPage() {
             {tab === 'analyze' && <AnalyzePanel state={state} />}
             {tab === 'resume' && <ResumePanel state={state} />}
             {tab === 'tracker' && <TrackerPanel state={state} />}
+            {tab === 'emails' && <EmailPanel state={state} />}
             {tab === 'automation' && <AutomationPanel state={state} />}
             {tab === 'ai' && <AIStatusPanel state={state} />}
             {tab === 'profile' && <ProfilePanel state={state} />}

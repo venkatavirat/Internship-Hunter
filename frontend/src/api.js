@@ -130,14 +130,64 @@ export const api = {
     const params = new URLSearchParams();
     if (opts.q) params.set('q', opts.q);
     if (opts.status) params.set('status', opts.status);
+    if (opts.company) params.set('company', opts.company);
+    if (opts.source) params.set('source', opts.source);
+    if (opts.date_from) params.set('date_from', opts.date_from);
+    if (opts.date_to) params.set('date_to', opts.date_to);
     if (opts.sort) params.set('sort', opts.sort);
+    if (opts.offset) params.set('offset', String(opts.offset));
+    if (opts.limit) params.set('limit', String(opts.limit));
     const qs = params.toString();
     return request(qs ? `/applications?${qs}` : '/applications');
   },
+  getApplication: (id) => request(`/applications/${id}`),
+  applicationHistory: (id) => request(`/applications/${id}/history`),
   applicationStats: () => request('/applications/stats'),
   createApplication: (payload) => request('/applications', { method: 'POST', body: JSON.stringify(payload) }),
   updateApplication: (id, payload) => request(`/applications/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteApplication: (id) => request(`/applications/${id}`, { method: 'DELETE' }),
+  importApplicationsCsv: async (file, dryRun = true) => {
+    const form = new FormData();
+    form.append('file', file);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    try {
+      const res = await fetch(`${API_BASE}/applications/import?dry_run=${dryRun ? 'true' : 'false'}`, {
+        method: 'POST',
+        credentials: 'include',
+        body: form,
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+      if (res.status === 401) throw new AuthRequiredError(normalizeError(data, 401));
+      if (!res.ok) throw new Error(normalizeError(data, res.status));
+      return data;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) throw err;
+      if (err.name === 'AbortError') throw new Error('CSV import timed out. Please try again.');
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+  emailOverview: () => request('/emails/overview'),
+  emailStatus: () => request('/emails/status'),
+  emailConnect: (provider) => request(`/emails/connect/${provider}`, { method: 'POST' }),
+  emailSyncAccount: (id) => request(`/emails/accounts/${id}/sync`, { method: 'POST' }),
+  emailDisconnectAccount: (id) => request(`/emails/accounts/${id}`, { method: 'DELETE' }),
+  emailMessages: (opts = {}) => {
+    const params = new URLSearchParams();
+    if (opts.status) params.set('status', opts.status);
+    if (opts.classification) params.set('classification', opts.classification);
+    if (opts.limit) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    return request(qs ? `/emails/messages?${qs}` : '/emails/messages');
+  },
+  emailMessageAction: (id, payload) => request(`/emails/messages/${id}/action`, { method: 'POST', body: JSON.stringify(payload) }),
+  emailSyncAll: () => request('/emails/sync', { method: 'POST' }),
+  updateEmailSettings: (payload) => request('/emails/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   automationStatus: () => request('/automation/status'),
   updateAutomationSettings: (payload) => request('/automation/settings', { method: 'PUT', body: JSON.stringify(payload) }),
   runAutomation: (payload) => request('/automation/run', { method: 'POST', body: JSON.stringify(payload) }),

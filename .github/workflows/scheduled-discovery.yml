@@ -36,3 +36,26 @@ jobs:
           fi
 
           printf '%s' "$response" | jq -r '.run | "Automation run \(.status): discovered \(.discovered), evaluated \(.evaluated), queued \(.queued), submitted \(.submitted), failed \(.failed)."'
+
+      - name: Trigger scheduled email sync
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          AUTOMATION_SECRET: ${{ secrets.AUTOMATION_SECRET }}
+        shell: bash
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$AUTOMATION_SECRET" ]; then
+            echo "::error::Missing APP_URL or AUTOMATION_SECRET repository secrets."
+            exit 1
+          fi
+          APP_URL="${APP_URL%/}"
+          response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 300 \
+            -X POST "$APP_URL/api/emails/sync-scheduled" \
+            -H "Content-Type: application/json" \
+            -H "X-Automation-Secret: $AUTOMATION_SECRET" \
+            -d '{}')"
+
+          if ! printf '%s' "$response" | jq -e '(.count | type == "number")' >/dev/null; then
+            echo "::error::Scheduled email sync returned an unexpected response."
+            exit 1
+          fi
+          printf '%s' "$response" | jq -r '"Scheduled email sync runs: \(.count)"'

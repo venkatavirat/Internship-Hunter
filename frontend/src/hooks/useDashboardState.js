@@ -73,6 +73,8 @@ const defaultAutomationSettings = {
   default_query: 'software engineering intern',
   schedule_frequency: 'daily',
   schedule_timezone: 'UTC',
+  email_sync_enabled: false,
+  email_sync_frequency: 'every_6h',
 }
 
 function automationSettingsToForm(settings = {}) {
@@ -89,6 +91,8 @@ function automationSettingsToForm(settings = {}) {
     default_query: settings.default_query || defaultAutomationSettings.default_query,
     schedule_frequency: settings.schedule_frequency || defaultAutomationSettings.schedule_frequency,
     schedule_timezone: settings.schedule_timezone || defaultAutomationSettings.schedule_timezone,
+    email_sync_enabled: Boolean(settings.email_sync_enabled),
+    email_sync_frequency: settings.email_sync_frequency || defaultAutomationSettings.email_sync_frequency,
   }
 }
 
@@ -185,6 +189,12 @@ export function useDashboardState(setTab) {
   const [automationErr, setAutomationErr] = useState('')
   const [automationMsg, setAutomationMsg] = useState('')
 
+  const [emailOverview, setEmailOverview] = useState(null)
+  const [emailLoading, setEmailLoading] = useState(false)
+  const [emailErr, setEmailErr] = useState('')
+  const [emailMsg, setEmailMsg] = useState('')
+  const [emailBusy, setEmailBusy] = useState('')
+
   const [aiStatusDetail, setAiStatusDetail] = useState(null)
   const [aiStatusLoading, setAiStatusLoading] = useState(false)
   const [aiStatusErr, setAiStatusErr] = useState('')
@@ -231,6 +241,10 @@ export function useDashboardState(setTab) {
     setAutomationSettings(defaultAutomationSettings)
     setAutomationErr('')
     setAutomationMsg('')
+    setEmailOverview(null)
+    setEmailErr('')
+    setEmailMsg('')
+    setEmailBusy('')
     setAiStatusDetail(null)
     setAiStatusErr('')
   }, [])
@@ -290,6 +304,23 @@ export function useDashboardState(setTab) {
       return false
     } finally {
       if (epoch === authEpochRef.current) setAiStatusLoading(false)
+    }
+  }, [handleApiError])
+
+  const loadEmailOverview = useCallback(async () => {
+    const epoch = authEpochRef.current
+    setEmailLoading(true)
+    setEmailErr('')
+    try {
+      const data = await api.emailOverview()
+      if (epoch !== authEpochRef.current) return false
+      setEmailOverview(data)
+      return true
+    } catch (error) {
+      handleApiError(error, setEmailErr, epoch)
+      return false
+    } finally {
+      if (epoch === authEpochRef.current) setEmailLoading(false)
     }
   }, [handleApiError])
 
@@ -368,10 +399,11 @@ export function useDashboardState(setTab) {
       loadProfile(),
       loadApps(),
       loadAutomation(),
+      loadEmailOverview(),
       loadAiStatus(),
       loadSavedSearches(),
     ])
-  }, [loadProfile, loadApps, loadAutomation, loadAiStatus, loadSavedSearches])
+  }, [loadProfile, loadApps, loadAutomation, loadEmailOverview, loadAiStatus, loadSavedSearches])
 
   useEffect(() => {
     let active = true
@@ -1047,11 +1079,13 @@ export function useDashboardState(setTab) {
           return next
         }))
       }
+      return updated
     } catch (error) {
       if (updateSeq.current[id] === seq) {
         handleApiError(error, setAppsErr)
         await loadApps({ silent: true })
       }
+      return null
     } finally {
       if (updateSeq.current[id] === seq) {
         setUpdatingAppId(null)
@@ -1145,6 +1179,113 @@ export function useDashboardState(setTab) {
     }
   }
 
+  async function onConnectEmail(provider) {
+    if (!requireSignedIn('Sign in to connect a read-only email account.')) return
+    setEmailErr('')
+    setEmailMsg('')
+    setEmailBusy(`connect:${provider}`)
+    try {
+      const data = await api.emailConnect(provider)
+      if (!data?.authorization_url) throw new Error('Email provider did not return an authorization URL.')
+      window.location.assign(data.authorization_url)
+    } catch (error) {
+      handleApiError(error, setEmailErr)
+      setEmailBusy('')
+    }
+  }
+
+  async function onSyncEmailAccount(accountId) {
+    setEmailBusy(`sync:${accountId}`)
+    setEmailErr('')
+    setEmailMsg('')
+    try {
+      const data = await api.emailSyncAccount(accountId)
+      const run = data.run || {}
+      if (run.status === 'completed') {
+        setEmailMsg(`Sync completed: fetched ${run.fetched}, created ${run.created_apps}, updated ${run.updated_apps}, review ${run.review_items}, duplicates ${run.duplicates}, ignored ${run.ignored}.`)
+      } else if (run.status === 'skipped') {
+        setEmailMsg(run.message || 'Sync was skipped.')
+      } else {
+        setEmailErr(run.message || 'Email sync failed.')
+      }
+      await Promise.all([loadEmailOverview(), loadApps({ silent: true }), loadAutomation()])
+    } catch (error) {
+      handleApiError(error, setEmailErr)
+    } finally {
+      setEmailBusy('')
+    }
+  }
+
+  async function onSyncAllEmails() {
+    setEmailBusy('sync:all')
+    setEmailErr('')
+    setEmailMsg('')
+    try {
+      const data = await api.emailSyncAll()
+      if (data.overview) setEmailOverview(data.overview)
+      const runs = data.results || []
+      const failed = runs.filter((r) => r.run?.status === 'failed')
+      if (failed.length) {
+        setEmailErr(`${failed.length} account sync failed: ${failed[0].run?.message || 'provider error'}`)
+      } else {
+        setEmailMsg(runs.length ? `Synced ${runs.length} connected account${runs.length === 1 ? '' : 's'}.` : 'No connected accounts to sync.')
+      }
+      await Promise.all([loadApps({ silent: true }), loadAutomation()])
+    } catch (error) {
+      handleApiError(error, setEmailErr)
+    } finally {
+      setEmailBusy('')
+    }
+  }
+
+  async function onDisconnectEmail(accountId) {
+    setEmailBusy(`disconnect:${accountId}`)
+    setEmailErr('')
+    setEmailMsg('')
+    try {
+      const account = await api.emailDisconnectAccount(accountId)
+      setEmailMsg(`Disconnected ${account.email_address}. Existing applications and email links were preserved.`)
+      await loadEmailOverview()
+    } catch (error) {
+      handleApiError(error, setEmailErr)
+    } finally {
+      setEmailBusy('')
+    }
+  }
+
+  async function onEmailMessageAction(messageId, payload) {
+    setEmailBusy(`message:${messageId}`)
+    setEmailErr('')
+    setEmailMsg('')
+    try {
+      await api.emailMessageAction(messageId, payload)
+      if (payload.action === 'accept') setEmailMsg('Email accepted and applied to your tracker.')
+      else if (payload.action === 'reassign') setEmailMsg('Email linked to the selected application.')
+      else setEmailMsg('Email dismissed from the review queue.')
+      await Promise.all([loadEmailOverview(), loadApps({ silent: true })])
+    } catch (error) {
+      handleApiError(error, setEmailErr)
+    } finally {
+      setEmailBusy('')
+    }
+  }
+
+  async function onSaveEmailSettings(enabled, frequency) {
+    setEmailBusy('settings')
+    setEmailErr('')
+    setEmailMsg('')
+    try {
+      const saved = await api.updateEmailSettings({ enabled, frequency })
+      setEmailOverview((prev) => ({ ...(prev || {}), email_sync_enabled: saved.email_sync_enabled, email_sync_frequency: saved.email_sync_frequency }))
+      setEmailMsg(saved.email_sync_enabled ? `Scheduled email sync enabled (${frequency}).` : 'Scheduled email sync disabled.')
+      await loadAutomation()
+    } catch (error) {
+      handleApiError(error, setEmailErr)
+    } finally {
+      setEmailBusy('')
+    }
+  }
+
   async function onPauseAutomation() {
     setAutomationSaving(true); setAutomationErr(''); setAutomationMsg('')
     try { const s = await api.pauseAutomation(); setAutomation((p)=>({...(p||{}), settings:s})); setAutomationSettings((p)=>({...p, ...automationSettingsToForm(s)})); setAutomationMsg('Automation paused.'); }
@@ -1193,5 +1334,7 @@ export function useDashboardState(setTab) {
     automation, automationSettings, setAutomationSettings, automationLoading, automationSaving, automationQueueActingId, automationErr, automationMsg,
     loadAutomation, onSaveAutomationSettings, onRunAutomation, onPauseAutomation, onResumeAutomation, onStopAutomation,
     onApproveAutomationItem, onDismissAutomationItem,
+    emailOverview, emailLoading, emailErr, emailMsg, emailBusy, loadEmailOverview,
+    onConnectEmail, onSyncEmailAccount, onSyncAllEmails, onDisconnectEmail, onEmailMessageAction, onSaveEmailSettings,
   }
 }

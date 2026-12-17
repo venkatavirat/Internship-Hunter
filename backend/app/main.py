@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth import require_authenticated_user
 from .config import get_settings
 from .db import init_db
-from .routers import admin, ai, analyze, applications, auth, automation, health, jobs, profile, resume
+from .routers import admin, ai, analyze, applications, auth, automation, emails, health, jobs, profile, resume
 
 logging.basicConfig(level=logging.INFO)
 # httpx logs full request URLs at INFO; keep provider URLs/outbound traffic out of logs.
@@ -60,6 +60,8 @@ def create_app() -> FastAPI:
     app.include_router(applications.router, prefix="/api", tags=["applications"], dependencies=protected)
     # Automation endpoints enforce their own access (session admin or scheduler secret).
     app.include_router(automation.router, prefix="/api", tags=["automation"])
+    # Email endpoints enforce authentication individually; OAuth callback validates one-time state.
+    app.include_router(emails.router, prefix="/api", tags=["emails"])
 
     return app
 

@@ -323,6 +323,29 @@ def _ensure_application_columns(target_engine=None) -> None:
     if "origin" not in cols:
         with target_engine.begin() as conn:
             conn.exec_driver_sql("ALTER TABLE applications ADD COLUMN origin VARCHAR(30) DEFAULT 'manual'")
+        cols = {c["name"] for c in inspect(target_engine).get_columns("applications")}
+    bool_default = "0" if target_engine.dialect.name.startswith("sqlite") else "FALSE"
+    additions = {
+        "employment_type": "VARCHAR(80) DEFAULT ''",
+        "salary_text": "VARCHAR(300) DEFAULT ''",
+        "resume_used": "VARCHAR(300) DEFAULT ''",
+        "cover_letter": "TEXT DEFAULT ''",
+        "recruiter_name": "VARCHAR(200) DEFAULT ''",
+        "recruiter_email": "VARCHAR(200) DEFAULT ''",
+        "next_action": "VARCHAR(500) DEFAULT ''",
+        "interview_date": "VARCHAR(64) DEFAULT ''",
+        "assessment_deadline": "VARCHAR(64) DEFAULT ''",
+        "follow_up_done": f"BOOLEAN DEFAULT {bool_default}",
+    }
+    for col_name, ddl in additions.items():
+        if col_name in cols:
+            continue
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql(f"ALTER TABLE applications ADD COLUMN {col_name} {ddl}")
+    with target_engine.begin() as conn:
+        conn.exec_driver_sql(f"UPDATE applications SET follow_up_done = {bool_default} WHERE follow_up_done IS NULL")
+        for col_name in ("employment_type", "salary_text", "resume_used", "cover_letter", "recruiter_name", "recruiter_email", "next_action", "interview_date", "assessment_deadline"):
+            conn.exec_driver_sql(f"UPDATE applications SET {col_name} = '' WHERE {col_name} IS NULL")
 
 
 def _ensure_automation_columns(target_engine=None) -> None:
@@ -336,6 +359,8 @@ def _ensure_automation_columns(target_engine=None) -> None:
         "default_query": "ALTER TABLE automation_settings ADD COLUMN default_query VARCHAR(120) DEFAULT 'software engineering intern'",
         "schedule_frequency": "ALTER TABLE automation_settings ADD COLUMN schedule_frequency VARCHAR(32) DEFAULT 'daily'",
         "schedule_timezone": "ALTER TABLE automation_settings ADD COLUMN schedule_timezone VARCHAR(64) DEFAULT 'UTC'",
+        "email_sync_enabled": "ALTER TABLE automation_settings ADD COLUMN email_sync_enabled BOOLEAN DEFAULT FALSE",
+        "email_sync_frequency": "ALTER TABLE automation_settings ADD COLUMN email_sync_frequency VARCHAR(32) DEFAULT 'every_6h'",
     }
     for col_name, stmt in additions.items():
         if col_name in cols:

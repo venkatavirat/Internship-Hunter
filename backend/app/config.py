@@ -34,6 +34,18 @@ class Settings(BaseSettings):
     # Optional secret for scheduled automation calls (e.g. GitHub Actions).
     automation_secret: str = ""
 
+    # Read-only email integrations (Gmail API + Microsoft Graph OAuth).
+    # Leave client credentials blank to keep providers disconnected.
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    outlook_client_id: str = ""
+    outlook_client_secret: str = ""
+    outlook_tenant: str = "common"
+    oauth_redirect_base: str = ""
+    email_token_encryption_key: str = ""
+    email_sync_max_messages: int = 50
+    email_sync_enabled_default: bool = False
+
     # AI provider selection. `ai_provider_mode` is retained for compatibility;
     # task routing now decides the actual provider/model order.
     ai_provider_mode: Literal["gemini", "nvidia", "litellm", "auto"] = "auto"

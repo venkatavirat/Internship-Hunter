@@ -9,5 +9,6 @@ pdfplumber==0.11.9
 python-multipart==0.0.20
 psycopg[binary]==3.3.10
 fpdf2==2.8.3
+cryptography>=44.0.0
 pytest==8.3.5
 pytest-asyncio==0.26.0

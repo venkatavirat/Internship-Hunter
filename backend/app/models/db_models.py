@@ -98,14 +98,128 @@ class Application(Base):
     url: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(50), default="saved")  # interested/saved/applied/assessment/interview/offer/rejected/withdrawn/queued/failed/manual_review
     notes: Mapped[str] = mapped_column(Text, default="")
-    origin: Mapped[str] = mapped_column(String(30), default="manual")  # manual/discovery/automation
+    origin: Mapped[str] = mapped_column(String(30), default="manual")  # manual/discovery/automation/email/csv
     job_description: Mapped[str] = mapped_column(Text, default="")
     match_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     applied_date: Mapped[str] = mapped_column(String(32), default="")
     deadline_date: Mapped[str] = mapped_column(String(32), default="")
     follow_up_date: Mapped[str] = mapped_column(String(32), default="")
+    employment_type: Mapped[str] = mapped_column(String(80), default="")
+    salary_text: Mapped[str] = mapped_column(String(300), default="")
+    resume_used: Mapped[str] = mapped_column(String(300), default="")
+    cover_letter: Mapped[str] = mapped_column(Text, default="")
+    recruiter_name: Mapped[str] = mapped_column(String(200), default="")
+    recruiter_email: Mapped[str] = mapped_column(String(200), default="")
+    next_action: Mapped[str] = mapped_column(String(500), default="")
+    interview_date: Mapped[str] = mapped_column(String(64), default="")
+    assessment_deadline: Mapped[str] = mapped_column(String(64), default="")
+    follow_up_done: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ApplicationEvent(Base):
+    __tablename__ = "application_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
+    application_id: Mapped[int] = mapped_column(Integer, ForeignKey("applications.id"), index=True)
+    event_type: Mapped[str] = mapped_column(String(50), default="updated", index=True)
+    previous_status: Mapped[str] = mapped_column(String(50), default="")
+    new_status: Mapped[str] = mapped_column(String(50), default="")
+    source: Mapped[str] = mapped_column(String(50), default="manual")
+    email_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EmailAccount(Base):
+    __tablename__ = "email_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(30), index=True)  # gmail/outlook
+    email_address: Mapped[str] = mapped_column(String(320), default="")
+    encrypted_access_token: Mapped[str] = mapped_column(Text, default="")
+    encrypted_refresh_token: Mapped[str] = mapped_column(Text, default="")
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="connected", index=True)  # connected/error/disconnected
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    sync_cursor: Mapped[str] = mapped_column(Text, default="")
+    sync_cursor_type: Mapped[str] = mapped_column(String(30), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class EmailOAuthState(Base):
+    __tablename__ = "email_oauth_states"
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(30), default="")
+    redirect_uri: Mapped[str] = mapped_column(String(1000), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EmailMessage(Base):
+    __tablename__ = "email_messages"
+    __table_args__ = (
+        UniqueConstraint("account_id", "provider_message_id", name="uq_email_message_account_provider_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    account_id: Mapped[int] = mapped_column(Integer, ForeignKey("email_accounts.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(30), default="")
+    provider_message_id: Mapped[str] = mapped_column(String(300), default="")
+    internet_message_id: Mapped[str] = mapped_column(String(500), default="")
+    thread_id: Mapped[str] = mapped_column(String(300), default="")
+    dedupe_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    sender: Mapped[str] = mapped_column(String(500), default="")
+    sender_name: Mapped[str] = mapped_column(String(300), default="")
+    subject: Mapped[str] = mapped_column(String(500), default="")
+    received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    snippet: Mapped[str] = mapped_column(Text, default="")
+    body_text: Mapped[str] = mapped_column(Text, default="")
+    platform: Mapped[str] = mapped_column(String(80), default="")
+    classification: Mapped[str] = mapped_column(String(80), default="unrelated", index=True)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    confidence_band: Mapped[str] = mapped_column(String(20), default="low", index=True)
+    status: Mapped[str] = mapped_column(String(30), default="ignored", index=True)  # processed/needs_review/ignored/duplicate
+    reason: Mapped[str] = mapped_column(Text, default="")
+    extracted_json: Mapped[str] = mapped_column(Text, default="{}")
+    application_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("applications.id"), index=True, nullable=True)
+    duplicate_of_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class EmailSyncRun(Base):
+    __tablename__ = "email_sync_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    account_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("email_accounts.id"), index=True, nullable=True)
+    kind: Mapped[str] = mapped_column(String(30), default="manual")
+    status: Mapped[str] = mapped_column(String(30), default="running", index=True)
+    fetched: Mapped[int] = mapped_column(Integer, default=0)
+    processed: Mapped[int] = mapped_column(Integer, default=0)
+    created_apps: Mapped[int] = mapped_column(Integer, default=0)
+    updated_apps: Mapped[int] = mapped_column(Integer, default=0)
+    review_items: Mapped[int] = mapped_column(Integer, default=0)
+    duplicates: Mapped[int] = mapped_column(Integer, default=0)
+    ignored: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class JobListing(Base):
@@ -182,6 +296,8 @@ class AutomationSettings(Base):
     default_query: Mapped[str] = mapped_column(String(120), default="software engineering intern")
     schedule_frequency: Mapped[str] = mapped_column(String(32), default="daily")
     schedule_timezone: Mapped[str] = mapped_column(String(64), default="UTC")
+    email_sync_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_sync_frequency: Mapped[str] = mapped_column(String(32), default="every_6h")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 

@@ -303,15 +303,19 @@ class OutreachResponse(BaseModel):
 
 ApplicationStatus = Literal[
     "interested",
-    "saved",
-    "queued",
-    "manual_review",
+    "preparing",
     "applied",
+    "application_received",
     "assessment",
     "interview",
+    "shortlisted",
     "offer",
     "rejected",
     "withdrawn",
+    "no_response",
+    "saved",
+    "queued",
+    "manual_review",
     "failed",
 ]
 
@@ -331,6 +335,16 @@ class ApplicationIn(BaseModel):
     applied_date: str = Field(default="", max_length=32)
     deadline_date: str = Field(default="", max_length=32)
     follow_up_date: str = Field(default="", max_length=32)
+    employment_type: str = Field(default="", max_length=80)
+    salary_text: str = Field(default="", max_length=300)
+    resume_used: str = Field(default="", max_length=300)
+    cover_letter: str = Field(default="", max_length=30000)
+    recruiter_name: str = Field(default="", max_length=200)
+    recruiter_email: str = Field(default="", max_length=200)
+    next_action: str = Field(default="", max_length=500)
+    interview_date: str = Field(default="", max_length=64)
+    assessment_deadline: str = Field(default="", max_length=64)
+    follow_up_done: bool = False
 
 
 class ApplicationPatch(BaseModel):
@@ -340,6 +354,8 @@ class ApplicationPatch(BaseModel):
     applied_date: str | None = Field(default=None, max_length=32)
     deadline_date: str | None = Field(default=None, max_length=32)
     follow_up_date: str | None = Field(default=None, max_length=32)
+    next_action: str | None = Field(default=None, max_length=500)
+    follow_up_done: bool | None = None
 
 
 class ApplicationUpdate(BaseModel):
@@ -349,10 +365,24 @@ class ApplicationUpdate(BaseModel):
     url: str | None = Field(default=None, max_length=2000)
     status: ApplicationStatus | None = None
     notes: str | None = Field(default=None, max_length=10000)
+    origin: str | None = Field(default=None, max_length=30)
+    source: str | None = Field(default=None, max_length=100)
+    job_id: str | None = Field(default=None, max_length=200)
+    job_description: str | None = Field(default=None, max_length=30000)
     match_score: int | None = Field(default=None, ge=0, le=100)
     applied_date: str | None = Field(default=None, max_length=32)
     deadline_date: str | None = Field(default=None, max_length=32)
     follow_up_date: str | None = Field(default=None, max_length=32)
+    employment_type: str | None = Field(default=None, max_length=80)
+    salary_text: str | None = Field(default=None, max_length=300)
+    resume_used: str | None = Field(default=None, max_length=300)
+    cover_letter: str | None = Field(default=None, max_length=30000)
+    recruiter_name: str | None = Field(default=None, max_length=200)
+    recruiter_email: str | None = Field(default=None, max_length=200)
+    next_action: str | None = Field(default=None, max_length=500)
+    interview_date: str | None = Field(default=None, max_length=64)
+    assessment_deadline: str | None = Field(default=None, max_length=64)
+    follow_up_done: bool | None = None
 
 
 class ApplicationOut(ApplicationIn):
@@ -368,15 +398,175 @@ class ApplicationStatsOut(BaseModel):
     total: int = 0
     active: int = 0
     interested: int = 0
+    preparing: int = 0
     applied: int = 0
+    application_received: int = 0
     assessment: int = 0
     interviews: int = 0
+    shortlisted: int = 0
     offers: int = 0
     rejected: int = 0
     withdrawn: int = 0
+    no_response: int = 0
     submitted_total: int = 0
     responded_total: int = 0
     response_rate: float = 0.0
+    applied_this_week: int = 0
+    applied_this_month: int = 0
+    pending_responses: int = 0
+    interview_conversion_rate: float = 0.0
+    offer_conversion_rate: float = 0.0
+    upcoming_follow_ups: int = 0
+    overdue_follow_ups: int = 0
+
+
+class ApplicationEventOut(BaseModel):
+    id: int
+    application_id: int
+    event_type: str
+    previous_status: str = ""
+    new_status: str = ""
+    source: str = "manual"
+    email_message_id: int | None = None
+    note: str = ""
+    occurred_at: datetime | None = None
+    created_at: datetime | None = None
+    model_config = {"from_attributes": True}
+
+
+class ApplicationDetailOut(ApplicationOut):
+    history: list[ApplicationEventOut] = Field(default_factory=list)
+    linked_emails: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CSVImportRowResult(BaseModel):
+    row_number: int
+    valid: bool = True
+    action: Literal["create", "update_existing", "skip_duplicate", "error"] = "create"
+    errors: list[str] = Field(default_factory=list)
+    duplicate_existing: bool = False
+    existing_application_id: int | None = None
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class CSVImportResponse(BaseModel):
+    dry_run: bool = True
+    total_rows: int = 0
+    valid_rows: int = 0
+    created: int = 0
+    updated: int = 0
+    skipped_duplicates: int = 0
+    error_rows: int = 0
+    rows: list[CSVImportRowResult] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+
+
+class EmailProviderInfo(BaseModel):
+    provider: str
+    label: str
+    configured: bool = False
+    encryption_ready: bool = False
+    scopes: list[str] = Field(default_factory=list)
+    permissions_explanation: str = ""
+    read_only: bool = True
+    setup_hint: str = ""
+
+
+class EmailConnectOut(BaseModel):
+    provider: str
+    authorization_url: str
+    state: str = ""
+    redirect_uri: str = ""
+    scopes: list[str] = Field(default_factory=list)
+    permissions_explanation: str = ""
+
+
+class EmailAccountOut(BaseModel):
+    id: int
+    provider: str
+    email_address: str = ""
+    status: str = "connected"
+    scopes: str = ""
+    connected_at: datetime | None = None
+    last_sync_at: datetime | None = None
+    last_attempt_at: datetime | None = None
+    last_error: str = ""
+    token_expires_at: datetime | None = None
+    sync_cursor_present: bool = False
+    model_config = {"from_attributes": True}
+
+
+class EmailMessageOut(BaseModel):
+    id: int
+    account_id: int
+    provider: str = ""
+    sender: str = ""
+    sender_name: str = ""
+    subject: str = ""
+    received_at: datetime | None = None
+    snippet: str = ""
+    platform: str = ""
+    classification: str = "unrelated"
+    confidence: float = 0.0
+    confidence_band: str = "low"
+    status: str = "ignored"
+    reason: str = ""
+    extracted: dict[str, Any] = Field(default_factory=dict)
+    application_id: int | None = None
+    duplicate_of_id: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class EmailMessageActionIn(BaseModel):
+    action: Literal["accept", "dismiss", "reassign"]
+    application_id: int | None = None
+    apply_status: bool = True
+    override_classification: str | None = Field(default=None, max_length=80)
+    override_status: ApplicationStatus | None = None
+    note: str = Field(default="", max_length=1000)
+
+
+class EmailSyncRunOut(BaseModel):
+    id: int
+    account_id: int | None = None
+    kind: str = "manual"
+    status: str = "running"
+    fetched: int = 0
+    processed: int = 0
+    created_apps: int = 0
+    updated_apps: int = 0
+    review_items: int = 0
+    duplicates: int = 0
+    ignored: int = 0
+    failed: int = 0
+    message: str = ""
+    created_at: datetime | None = None
+    finished_at: datetime | None = None
+    model_config = {"from_attributes": True}
+
+
+class EmailSyncResultOut(BaseModel):
+    run: EmailSyncRunOut
+    account: EmailAccountOut | None = None
+    needs_review_count: int = 0
+
+
+class EmailSyncSettingsIn(BaseModel):
+    enabled: bool = False
+    frequency: Literal["manual", "every_6h", "every_12h", "daily", "weekly"] = "every_6h"
+
+
+class EmailOverviewOut(BaseModel):
+    providers: list[EmailProviderInfo]
+    accounts: list[EmailAccountOut]
+    needs_review_count: int = 0
+    recent_messages: list[EmailMessageOut] = Field(default_factory=list)
+    review_queue: list[EmailMessageOut] = Field(default_factory=list)
+    recent_runs: list[EmailSyncRunOut] = Field(default_factory=list)
+    email_sync_enabled: bool = False
+    email_sync_frequency: str = "every_6h"
+    notes: str = ""
 
 
 class JobMatchComponentOut(BaseModel):
@@ -516,6 +706,8 @@ class AutomationSettingsOut(BaseModel):
     default_query: str = "software engineering intern"
     schedule_frequency: str = "daily"
     schedule_timezone: str = "UTC"
+    email_sync_enabled: bool = False
+    email_sync_frequency: str = "every_6h"
     updated_at: datetime | None = None
     model_config = {"from_attributes": True}
 
@@ -533,6 +725,8 @@ class AutomationSettingsIn(BaseModel):
     default_query: str = Field(default="software engineering intern", max_length=120)
     schedule_frequency: Literal["manual", "every_6h", "every_12h", "daily", "weekly"] = "daily"
     schedule_timezone: str = Field(default="UTC", max_length=64)
+    email_sync_enabled: bool = False
+    email_sync_frequency: Literal["manual", "every_6h", "every_12h", "daily", "weekly"] = "every_6h"
 
 
 class AutomationRunOut(BaseModel):
