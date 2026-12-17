@@ -3,8 +3,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..auth import require_authenticated_user
 from ..db import get_db
-from ..models.db_models import JobListing, SavedSearch, utcnow
+from ..models.db_models import JobListing, SavedSearch, User, utcnow
 from ..models.schemas import (
     JobMatchBatchRequest,
     JobMatchBatchResponse,
@@ -144,9 +145,9 @@ def jobs_get(job_id: int, db: Session = Depends(get_db)) -> JobOut:
 
 
 @router.post("/jobs/{job_id}/match", response_model=JobMatchResultOut)
-async def jobs_match_one(job_id: int, payload: JobMatchRequest, db: Session = Depends(get_db)) -> JobMatchResultOut:
+async def jobs_match_one(job_id: int, payload: JobMatchRequest, current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> JobMatchResultOut:
     try:
-        return await match_job(db, job_id=job_id, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
+        return await match_job(db, user_id=current_user.id, job_id=job_id, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
     except ValueError:
         raise HTTPException(status_code=404, detail="Job not found")
     except RuntimeError as error:
@@ -154,9 +155,9 @@ async def jobs_match_one(job_id: int, payload: JobMatchRequest, db: Session = De
 
 
 @router.get("/jobs/{job_id}/match", response_model=JobMatchResultOut)
-async def jobs_match_get(job_id: int, force_refresh: bool = Query(default=False), use_ai: bool = Query(default=True), db: Session = Depends(get_db)) -> JobMatchResultOut:
+async def jobs_match_get(job_id: int, force_refresh: bool = Query(default=False), use_ai: bool = Query(default=True), current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> JobMatchResultOut:
     try:
-        return await match_job(db, job_id=job_id, force_refresh=force_refresh, use_ai=use_ai)
+        return await match_job(db, user_id=current_user.id, job_id=job_id, force_refresh=force_refresh, use_ai=use_ai)
     except ValueError:
         raise HTTPException(status_code=404, detail="Job not found")
     except RuntimeError as error:
@@ -164,23 +165,23 @@ async def jobs_match_get(job_id: int, force_refresh: bool = Query(default=False)
 
 
 @router.post("/jobs/match/batch", response_model=JobMatchBatchResponse)
-async def jobs_match_batch(payload: JobMatchBatchRequest, db: Session = Depends(get_db)) -> JobMatchBatchResponse:
+async def jobs_match_batch(payload: JobMatchBatchRequest, current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> JobMatchBatchResponse:
     try:
-        profile_fp, results, warnings = await match_jobs(db, job_ids=payload.job_ids, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
+        profile_fp, results, warnings = await match_jobs(db, user_id=current_user.id, job_ids=payload.job_ids, force_refresh=payload.force_refresh, use_ai=payload.use_ai)
         return JobMatchBatchResponse(profile_fingerprint=profile_fp, results=results, warnings=warnings)
     except RuntimeError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("/saved-searches", response_model=list[SavedSearchOut])
-def saved_searches_list(db: Session = Depends(get_db)) -> list[SavedSearchOut]:
-    rows = db.query(SavedSearch).order_by(SavedSearch.updated_at.desc(), SavedSearch.id.desc()).all()
+def saved_searches_list(current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> list[SavedSearchOut]:
+    rows = db.query(SavedSearch).filter(SavedSearch.user_id == current_user.id).order_by(SavedSearch.updated_at.desc(), SavedSearch.id.desc()).all()
     return [_to_saved_out(r) for r in rows]
 
 
 @router.post("/saved-searches", response_model=SavedSearchOut)
-def saved_searches_create(payload: SavedSearchIn, db: Session = Depends(get_db)) -> SavedSearchOut:
-    row = SavedSearch(name=payload.name.strip(), query=payload.query.strip(), filters_json=json.dumps(payload.filters or {}))
+def saved_searches_create(payload: SavedSearchIn, current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> SavedSearchOut:
+    row = SavedSearch(user_id=current_user.id, name=payload.name.strip(), query=payload.query.strip(), filters_json=json.dumps(payload.filters or {}))
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -188,8 +189,8 @@ def saved_searches_create(payload: SavedSearchIn, db: Session = Depends(get_db))
 
 
 @router.put("/saved-searches/{search_id}", response_model=SavedSearchOut)
-def saved_searches_update(search_id: int, payload: SavedSearchIn, db: Session = Depends(get_db)) -> SavedSearchOut:
-    row = db.get(SavedSearch, search_id)
+def saved_searches_update(search_id: int, payload: SavedSearchIn, current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> SavedSearchOut:
+    row = db.query(SavedSearch).filter(SavedSearch.id == search_id, SavedSearch.user_id == current_user.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Saved search not found")
     row.name = payload.name.strip()
@@ -203,8 +204,8 @@ def saved_searches_update(search_id: int, payload: SavedSearchIn, db: Session = 
 
 
 @router.delete("/saved-searches/{search_id}")
-def saved_searches_delete(search_id: int, db: Session = Depends(get_db)) -> dict:
-    row = db.get(SavedSearch, search_id)
+def saved_searches_delete(search_id: int, current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> dict:
+    row = db.query(SavedSearch).filter(SavedSearch.id == search_id, SavedSearch.user_id == current_user.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Saved search not found")
     db.delete(row)

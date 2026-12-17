@@ -1,18 +1,18 @@
-import json
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..auth import require_authenticated_user
 from ..db import get_db
-from ..models.db_models import Profile, ProfileExtra
+from ..models.db_models import Profile, ProfileExtra, User
 from ..models.schemas import ProfileIn, ProfileOut
 
 router = APIRouter()
 
 
-def _get_or_create_profile(db: Session) -> Profile:
-    profile = db.query(Profile).order_by(Profile.id.asc()).first()
+def _get_or_create_profile(db: Session, user_id: int) -> Profile:
+    profile = db.query(Profile).filter(Profile.user_id == user_id).order_by(Profile.id.asc()).first()
     if not profile:
-        profile = Profile()
+        profile = Profile(user_id=user_id)
         db.add(profile)
         db.commit()
         db.refresh(profile)
@@ -49,15 +49,15 @@ def _combined(profile: Profile, extra: ProfileExtra) -> dict:
 
 
 @router.get("/profile", response_model=ProfileOut)
-def get_profile(db: Session = Depends(get_db)) -> ProfileOut:
-    profile = _get_or_create_profile(db)
+def get_profile(current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> ProfileOut:
+    profile = _get_or_create_profile(db, current_user.id)
     extra = _get_or_create_extra(db, profile.id)
     return ProfileOut(**_combined(profile, extra))
 
 
 @router.put("/profile", response_model=ProfileOut)
-def update_profile(payload: ProfileIn, db: Session = Depends(get_db)) -> ProfileOut:
-    profile = _get_or_create_profile(db)
+def update_profile(payload: ProfileIn, current_user: User = Depends(require_authenticated_user), db: Session = Depends(get_db)) -> ProfileOut:
+    profile = _get_or_create_profile(db, current_user.id)
     extra = _get_or_create_extra(db, profile.id)
     data = payload.model_dump()
     for field in ("name", "email", "location", "education", "skills", "interests", "resume_text"):

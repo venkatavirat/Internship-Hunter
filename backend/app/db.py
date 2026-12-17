@@ -129,6 +129,12 @@ def _ensure_match_result_schema(target_engine=None) -> None:
                 "VARCHAR(30) NOT NULL DEFAULT 'deterministic_v1'"
             )
         inspector = inspect(target_engine)
+        column_names = {column["name"] for column in inspector.get_columns("match_results")}
+
+    if "user_id" not in column_names:
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE match_results ADD COLUMN user_id INTEGER")
+        inspector = inspect(target_engine)
 
     unique_names = {
         constraint.get("name")
@@ -139,19 +145,98 @@ def _ensure_match_result_schema(target_engine=None) -> None:
         for index in inspector.get_indexes("match_results")
         if index.get("unique")
     )
-    index_name = "uq_match_result_cache_key"
+
+    # SQLite cannot drop the legacy global unique constraint. Rebuild table when present.
+    legacy_global = "uq_match_result_cache_key" in unique_names or "sqlite_autoindex_match_results_1" in unique_names
+    if target_engine.dialect.name.startswith("sqlite") and legacy_global:
+        with target_engine.begin() as conn:
+            cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(match_results)").fetchall()]
+            if "user_id" not in cols:
+                # Should not happen; keep safe.
+                conn.exec_driver_sql("ALTER TABLE match_results ADD COLUMN user_id INTEGER")
+                cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(match_results)").fetchall()]
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.exec_driver_sql(
+                """
+                CREATE TABLE IF NOT EXISTS match_results__new (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    user_id INTEGER,
+                    job_id INTEGER NOT NULL,
+                    profile_fingerprint VARCHAR(64) NOT NULL,
+                    job_fingerprint VARCHAR(64) NOT NULL,
+                    overall_score INTEGER NOT NULL DEFAULT 0,
+                    match_category VARCHAR(50) NOT NULL DEFAULT '',
+                    confidence_label VARCHAR(30) NOT NULL DEFAULT '',
+                    confidence_overall FLOAT NOT NULL DEFAULT 0.0,
+                    ai_used BOOLEAN NOT NULL DEFAULT 0,
+                    ai_status VARCHAR(50) NOT NULL DEFAULT 'not_requested',
+                    algorithm_version VARCHAR(30) NOT NULL DEFAULT 'deterministic_v1',
+                    result_json TEXT NOT NULL DEFAULT '{}',
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL
+                )
+                """
+            )
+            copy_cols = [c for c in ["id","user_id","job_id","profile_fingerprint","job_fingerprint","overall_score","match_category","confidence_label","confidence_overall","ai_used","ai_status","algorithm_version","result_json","created_at","updated_at"] if c in cols]
+            cols_sql = ", ".join(copy_cols)
+            conn.exec_driver_sql(f"INSERT INTO match_results__new ({cols_sql}) SELECT {cols_sql} FROM match_results")
+            conn.exec_driver_sql("DROP TABLE match_results")
+            conn.exec_driver_sql("ALTER TABLE match_results__new RENAME TO match_results")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_match_results_id ON match_results (id)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_match_results_user_id ON match_results (user_id)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_match_results_job_id ON match_results (job_id)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_match_results_profile_fingerprint ON match_results (profile_fingerprint)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_match_results_job_fingerprint ON match_results (job_fingerprint)")
+            conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_match_results_algorithm_version ON match_results (algorithm_version)")
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        inspector = inspect(target_engine)
+        unique_names = {
+            constraint.get("name")
+            for constraint in inspector.get_unique_constraints("match_results")
+        }
+        unique_names.update(
+            index.get("name")
+            for index in inspector.get_indexes("match_results")
+            if index.get("unique")
+        )
+
+    index_name = "uq_match_result_cache_key_v2"
     if index_name not in unique_names:
         try:
             with target_engine.begin() as conn:
                 conn.exec_driver_sql(
-                    "CREATE UNIQUE INDEX uq_match_result_cache_key "
+                    "CREATE UNIQUE INDEX uq_match_result_cache_key_v2 "
                     "ON match_results "
-                    "(job_id, profile_fingerprint, job_fingerprint, algorithm_version)"
+                    "(user_id, job_id, profile_fingerprint, job_fingerprint, algorithm_version)"
                 )
         except IntegrityError:
             logger.warning(
-                "Could not enforce unique match cache key because legacy duplicate rows exist."
+                "Could not enforce per-user unique match cache key because duplicate rows exist."
             )
+
+
+def _ensure_user_ownership_columns(target_engine=None) -> None:
+    """Additive ownership columns for Phase 1 auth without data loss."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    table_columns = {
+        "profiles": "ALTER TABLE profiles ADD COLUMN user_id INTEGER",
+        "applications": "ALTER TABLE applications ADD COLUMN user_id INTEGER",
+        "saved_searches": "ALTER TABLE saved_searches ADD COLUMN user_id INTEGER",
+        "resume_versions": "ALTER TABLE resume_versions ADD COLUMN user_id INTEGER",
+        "automation_settings": "ALTER TABLE automation_settings ADD COLUMN user_id INTEGER",
+        "automation_runs": "ALTER TABLE automation_runs ADD COLUMN user_id INTEGER",
+        "automation_logs": "ALTER TABLE automation_logs ADD COLUMN user_id INTEGER",
+    }
+    for table, stmt in table_columns.items():
+        if not inspector.has_table(table):
+            continue
+        cols = {c["name"] for c in inspector.get_columns(table)}
+        if "user_id" in cols:
+            continue
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql(stmt)
+        inspector = inspect(target_engine)
 
 
 def init_db() -> None:
@@ -162,4 +247,14 @@ def init_db() -> None:
 
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns()
+    _ensure_user_ownership_columns()
     _ensure_match_result_schema()
+    # Seed local-dev users and attach legacy orphan data only when explicitly enabled.
+    try:
+        from .services.auth_service import seed_local_dev_users_and_attach_orphans
+
+        settings = get_settings()
+        with SessionLocal() as db:
+            seed_local_dev_users_and_attach_orphans(db, settings)
+    except Exception:
+        logger.exception("Auth seed/orphan attachment step failed")

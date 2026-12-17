@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from ..auth import require_authenticated_user
+from ..models.db_models import User
 from ..models.schemas import AnalyzeRequest, AnalyzeResponse
 from ..services.ai_service import AIServiceError
 from ..services.analysis_service import analyze_job
@@ -8,7 +10,7 @@ router = APIRouter()
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-async def analyze(payload: AnalyzeRequest) -> AnalyzeResponse:
+async def analyze(payload: AnalyzeRequest, current_user: User = Depends(require_authenticated_user)) -> AnalyzeResponse:
     try:
         return await analyze_job(
             job_description=payload.job_description,

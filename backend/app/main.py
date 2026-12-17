@@ -4,10 +4,10 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .auth import require_app_auth
+from .auth import require_app_auth, require_authenticated_user
 from .config import get_settings
 from .db import init_db
-from .routers import ai, analyze, applications, automation, health, jobs, profile, resume
+from .routers import admin, ai, analyze, applications, auth, automation, health, jobs, profile, resume
 
 logging.basicConfig(level=logging.INFO)
 # httpx logs full request URLs at INFO; keep provider URLs/outbound traffic out of logs.
@@ -39,20 +39,24 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-Automation-Secret"],
     )
 
-    protected = [Depends(require_app_auth)]
-    # Health is public for uptime checks. All data/AI endpoints are protected when auth is configured.
+    protected = [Depends(require_authenticated_user)]
+    # Health is public for uptime checks. Auth endpoints are public (they establish sessions).
     app.include_router(health.router, prefix="/api", tags=["health"])
+    app.include_router(auth.router, prefix="/api", tags=["auth"])
+    app.include_router(admin.router, prefix="/api", tags=["admin"])
+    # Data/AI endpoints are protected and user-scoped.
     app.include_router(ai.router, prefix="/api", tags=["ai"], dependencies=protected)
     app.include_router(profile.router, prefix="/api", tags=["profile"], dependencies=protected)
     app.include_router(jobs.router, prefix="/api", tags=["jobs"], dependencies=protected)
     app.include_router(analyze.router, prefix="/api", tags=["analyze"], dependencies=protected)
     app.include_router(resume.router, prefix="/api", tags=["resume"], dependencies=protected)
     app.include_router(applications.router, prefix="/api", tags=["applications"], dependencies=protected)
+    # Automation endpoints enforce their own access (session admin or scheduler secret).
     app.include_router(automation.router, prefix="/api", tags=["automation"])
 
     return app

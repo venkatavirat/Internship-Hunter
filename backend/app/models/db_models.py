@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -10,10 +10,38 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True, default="")
+    password_hash: Mapped[str] = mapped_column(String(256), default="")
+    password_salt: Mapped[str] = mapped_column(String(64), default="")
+    role: Mapped[str] = mapped_column(String(20), default="user", index=True)  # user/admin
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256(token)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    user_agent_hash: Mapped[str] = mapped_column(String(64), default="")
+    ip_hash: Mapped[str] = mapped_column(String(64), default="")
+
+
 class Profile(Base):
     __tablename__ = "profiles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     email: Mapped[str] = mapped_column(String(200), default="")
     location: Mapped[str] = mapped_column(String(200), default="")
@@ -43,6 +71,7 @@ class ResumeVersion(Base):
     __tablename__ = "resume_versions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     profile_id: Mapped[int] = mapped_column(Integer, index=True, default=1)
     kind: Mapped[str] = mapped_column(String(50), default="uploaded")  # uploaded/master/tailored
     label: Mapped[str] = mapped_column(String(300), default="")
@@ -60,6 +89,7 @@ class Application(Base):
     __tablename__ = "applications"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     job_id: Mapped[str] = mapped_column(String(200), default="", index=True)
     source: Mapped[str] = mapped_column(String(100), default="")
     title: Mapped[str] = mapped_column(String(300), default="")
@@ -123,6 +153,7 @@ class SavedSearch(Base):
     __tablename__ = "saved_searches"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     query: Mapped[str] = mapped_column(String(200), default="")
     filters_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -134,6 +165,7 @@ class AutomationSettings(Base):
     __tablename__ = "automation_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
     emergency_stop: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -150,6 +182,7 @@ class AutomationRun(Base):
     __tablename__ = "automation_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     kind: Mapped[str] = mapped_column(String(50), default="manual")
     status: Mapped[str] = mapped_column(String(50), default="running")
     discovered: Mapped[int] = mapped_column(Integer, default=0)
@@ -166,6 +199,7 @@ class AutomationLog(Base):
     __tablename__ = "automation_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     run_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     level: Mapped[str] = mapped_column(String(20), default="info")
     event: Mapped[str] = mapped_column(String(100), default="")
@@ -248,9 +282,9 @@ class AICacheEntry(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 class MatchResult(Base):
     __tablename__ = "match_results"
-    __table_args__ = (UniqueConstraint("job_id", "profile_fingerprint", "job_fingerprint", "algorithm_version", name="uq_match_result_cache_key"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), index=True, nullable=True)
     job_id: Mapped[int] = mapped_column(Integer, index=True)
     profile_fingerprint: Mapped[str] = mapped_column(String(64), index=True, default="")
     job_fingerprint: Mapped[str] = mapped_column(String(64), index=True, default="")
