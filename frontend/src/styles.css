@@ -2017,6 +2017,36 @@ tbody tr:last-child td {
   margin-bottom: 16px;
 }
 
+.save-search-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+}
+
+.save-search-inline input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.discovery-onboarding {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 [data-reveal] {
   opacity: 0;
   transform: translateY(32px);

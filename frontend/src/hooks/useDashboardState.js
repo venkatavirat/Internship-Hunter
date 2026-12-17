@@ -619,15 +619,16 @@ export function useDashboardState(setTab) {
     }
   }
 
-  async function onSaveSearch() {
-    if (!requireSignedIn('Sign in to save searches to your account.')) return
-    const name = window.prompt('Name this saved search:', query.trim() || 'Saved search')
-    if (!name) return
+  async function onSaveSearch(customName) {
+    if (!requireSignedIn('Sign in to save searches to your account.')) return false
+    const name = String(customName || '').trim() || query.trim() || 'Saved search'
     try {
-      await api.createSavedSearch({ name: name.trim(), query: query.trim(), filters: jobFilters })
+      await api.createSavedSearch({ name, query: query.trim(), filters: jobFilters })
       await loadSavedSearches()
+      return true
     } catch (error) {
       handleApiError(error, setJobsErr)
+      return false
     }
   }
 

@@ -211,6 +211,7 @@ async def _fetch_normalized_with_status(
 
     deduped: list[dict[str, Any]] = []
     seen: set[str] = set()
+    seen_tc: set[tuple[str, str]] = set()
     for job in fetched_jobs:
         key = job_dedupe_key(
             str(job.get("source") or ""),
@@ -218,9 +219,14 @@ async def _fetch_normalized_with_status(
             str(job.get("company") or ""),
             str(job.get("url") or ""),
         )
+        tc_key = (_norm(str(job.get("title") or "")), _norm(str(job.get("company") or "")))
         if key in seen:
             continue
+        if tc_key[0] and tc_key[1] and tc_key in seen_tc:
+            continue
         seen.add(key)
+        if tc_key[0] and tc_key[1]:
+            seen_tc.add(tc_key)
         job["dedupe_key"] = key
         deduped.append(job)
         fresh_dedupe_keys.add(key)
@@ -419,22 +425,26 @@ def query_jobs(
     if source:
         query = query.filter(JobListing.source == source)
     if location:
-        query = query.filter(func.lower(JobListing.location).like(f"%{location.lower()}%"))
+        loc_like = f"%{location.strip().lower()}%"
+        query = query.filter(or_(
+            func.lower(JobListing.location).like(loc_like),
+            func.lower(JobListing.country).like(loc_like),
+        ))
     if country:
-        query = query.filter(func.lower(JobListing.country).like(f"%{country.lower()}%"))
+        query = query.filter(func.lower(JobListing.country).like(f"%{country.strip().lower()}%"))
     skill_terms = [term.strip().lower() for term in re.split(r"[,\n]+", skills) if term.strip()][:8]
     for term in skill_terms:
         like = f"%{term}%"
         query = query.filter(or_(
             func.lower(JobListing.tags).like(like),
             func.lower(JobListing.required_skills).like(like),
+            func.lower(JobListing.description).like(like),
         ))
     if work_mode:
         query = query.filter(JobListing.work_mode == work_mode)
     if category:
         query = query.filter(JobListing.category == category)
 
-    total = query.count()
     if sort == "company":
         query = query.order_by(JobListing.company.asc(), JobListing.id.desc())
     elif sort == "title":
@@ -442,12 +452,16 @@ def query_jobs(
     elif sort == "recent":
         query = query.order_by(JobListing.posted_at.desc(), JobListing.last_seen_at.desc(), JobListing.id.desc())
     else:
-        relevance = 0
+        relevance = case((JobListing.category == "internship", 2), else_=0)
+        phrase = " ".join(terms)
+        if len(terms) >= 2:
+            relevance += case((func.lower(JobListing.title).like(f"%{phrase}%"), 6), else_=0)
         for term in terms:
             like = f"%{term}%"
             relevance += (
                 case((func.lower(JobListing.title).like(like), 8), else_=0)
                 + case((func.lower(JobListing.tags).like(like), 3), else_=0)
+                + case((func.lower(JobListing.company).like(like), 2), else_=0)
                 + case((func.lower(JobListing.description).like(like), 1), else_=0)
             )
         if terms:
@@ -458,10 +472,41 @@ def query_jobs(
                 JobListing.id.desc(),
             )
         else:
-            query = query.order_by(JobListing.posted_at.desc(), JobListing.last_seen_at.desc(), JobListing.id.desc())
+            query = query.order_by(
+                relevance.desc(),
+                JobListing.posted_at.desc(),
+                JobListing.last_seen_at.desc(),
+                JobListing.id.desc(),
+            )
 
-    rows = query.offset(max(0, offset)).limit(max(1, min(limit, 100))).all()
-    return [_job_to_out(row) for row in rows], total
+    safe_offset = max(0, offset)
+    safe_limit = max(1, min(limit, 100))
+
+    if source:
+        total = query.count()
+        rows = query.offset(safe_offset).limit(safe_limit).all()
+        return [_job_to_out(row) for row in rows], total
+
+    # Cross-source search: deduplicate listings with identical normalized (title, company)
+    # while keeping exact pagination counts.
+    candidates = query.with_entities(JobListing.id, JobListing.title, JobListing.company).all()
+    unique_ids: list[int] = []
+    seen_tc: set[tuple[str, str]] = set()
+    for row_id, row_title, row_company in candidates:
+        tc_key = (_norm(row_title or ""), _norm(row_company or ""))
+        if tc_key[0] and tc_key[1]:
+            if tc_key in seen_tc:
+                continue
+            seen_tc.add(tc_key)
+        unique_ids.append(row_id)
+
+    total = len(unique_ids)
+    page_ids = unique_ids[safe_offset : safe_offset + safe_limit]
+    if not page_ids:
+        return [], total
+    rows_by_id = {row.id: row for row in db.query(JobListing).filter(JobListing.id.in_(page_ids)).all()}
+    ordered_rows = [rows_by_id[row_id] for row_id in page_ids if row_id in rows_by_id]
+    return [_job_to_out(row) for row in ordered_rows], total
 
 
 def get_job(db: Session, job_id: int) -> JobOut | None:

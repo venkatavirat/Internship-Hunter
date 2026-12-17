@@ -8,30 +8,35 @@ from .common import (
     clean_text,
     extract_skills,
     fetch_json,
+    format_salary_range,
     id_for,
     infer_category,
     infer_country,
     infer_work_mode,
     normalize_url,
     parse_posted_at,
-    salary_text,
 )
 
 JOBICY_URL = "https://jobicy.com/api/jobs"
 
 
 def normalize_jobicy(item: dict[str, Any]) -> dict[str, Any] | None:
-    title = str(item.get("jobTitle") or item.get("title") or "").strip()
+    title = clean_text(item.get("jobTitle") or item.get("title"))
     url = normalize_url(str(item.get("url") or item.get("jobUrl") or ""))
     if not title or not url:
         return None
-    company = str(item.get("companyName") or item.get("company") or "")
-    description = clean_text(item.get("jobDescription") or item.get("description"))[:12000]
-    location = str(item.get("jobGeo") or item.get("location") or "")
+    company = clean_text(item.get("companyName") or item.get("company"))
+    description = clean_text(item.get("jobDescription") or item.get("description") or item.get("jobExcerpt"))[:12000]
+    location = clean_text(item.get("jobGeo") or item.get("location"))
     tags_raw = item.get("jobIndustry")
-    tags = [str(tag) for tag in tags_raw if str(tag).strip()][:12] if isinstance(tags_raw, list) else []
+    tags = [clean_text(tag) for tag in tags_raw if clean_text(tag)][:12] if isinstance(tags_raw, list) else []
     job_type_raw = item.get("jobType")
-    job_type = ", ".join(str(value) for value in job_type_raw) if isinstance(job_type_raw, list) else str(job_type_raw or "")
+    job_type = ", ".join(clean_text(value) for value in job_type_raw if clean_text(value)) if isinstance(job_type_raw, list) else clean_text(job_type_raw)
+    job_level_raw = item.get("jobLevel") or item.get("jobLevelSlugs")
+    job_level = ", ".join(clean_text(v) for v in job_level_raw if clean_text(v)) if isinstance(job_level_raw, list) else clean_text(job_level_raw)
+    work_mode = infer_work_mode(location, job_type, description)
+    if work_mode == "unknown":
+        work_mode = "remote"
     return {
         "external_id": id_for("jobicy", str(item.get("id") or item.get("jobId") or ""), title, company, url),
         "source": "jobicy",
@@ -39,16 +44,20 @@ def normalize_jobicy(item: dict[str, Any]) -> dict[str, Any] | None:
         "company": company,
         "location": location,
         "country": infer_country(location),
-        "work_mode": infer_work_mode(location, job_type, description),
+        "work_mode": work_mode,
         "url": url,
         "application_url": url,
         "description": description,
         "tags": tags,
         "required_skills": extract_skills(tags, description),
-        "salary_text": salary_text(item.get("annualSalaryMin"), item.get("annualSalaryMax"), item.get("salaryCurrency")),
+        "salary_text": format_salary_range(
+            item.get("annualSalaryMin") or item.get("salaryMin"),
+            item.get("annualSalaryMax") or item.get("salaryMax"),
+            item.get("salaryCurrency"),
+        ),
         "posted_at": parse_posted_at(item.get("pubDate") or item.get("publishedAt")),
         "job_type": job_type,
-        "category": infer_category(title, tags, job_type),
+        "category": infer_category(title, tags, job_type, job_level),
     }
 
 

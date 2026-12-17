@@ -125,11 +125,13 @@ def jobs_suggestions(
     limit: int = Query(default=8, ge=1, le=12),
     db: Session = Depends(get_db),
 ) -> list[str]:
+    terms = [term for term in q.strip().lower().split() if term][:6]
+    query = db.query(JobListing.title).filter(JobListing.is_expired.is_(False))
+    for term in terms:
+        query = query.filter(func.lower(JobListing.title).like(f"%{term}%"))
     matches = (
-        db.query(JobListing.title)
-        .filter(JobListing.is_expired.is_(False), func.lower(JobListing.title).like(f"%{q.strip().lower()}%"))
-        .group_by(JobListing.title)
-        .order_by(func.min(JobListing.last_seen_at).desc(), JobListing.title.asc())
+        query.group_by(JobListing.title)
+        .order_by(func.max(JobListing.last_seen_at).desc(), JobListing.title.asc())
         .limit(limit)
         .all()
     )

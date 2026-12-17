@@ -21,15 +21,18 @@ REMOTIVE_URL = "https://remotive.com/api/remote-jobs"
 
 
 def normalize_remotive(item: dict[str, Any]) -> dict[str, Any] | None:
-    title = str(item.get("title") or "").strip()
+    title = clean_text(item.get("title"))
     url = normalize_url(str(item.get("url") or ""))
     if not title or not url:
         return None
-    company = str(item.get("company_name") or "")
+    company = clean_text(item.get("company_name"))
     description = clean_text(item.get("description"))[:12000]
-    location = str(item.get("candidate_required_location") or "Remote")
-    tags = [str(tag) for tag in (item.get("tags") or []) if str(tag).strip()][:12]
-    job_type = str(item.get("job_type") or "")
+    location = clean_text(item.get("candidate_required_location")) or "Remote"
+    tags = [clean_text(tag) for tag in (item.get("tags") or []) if clean_text(tag)][:12]
+    job_type = clean_text(item.get("job_type"))
+    work_mode = infer_work_mode(location, job_type, description)
+    if work_mode == "unknown":
+        work_mode = "remote"
     return {
         "external_id": id_for("remotive", str(item.get("id") or ""), title, company, url),
         "source": "remotive",
@@ -37,7 +40,7 @@ def normalize_remotive(item: dict[str, Any]) -> dict[str, Any] | None:
         "company": company,
         "location": location,
         "country": infer_country(location),
-        "work_mode": infer_work_mode(location, job_type, description),
+        "work_mode": work_mode,
         "url": url,
         "application_url": url,
         "description": description,

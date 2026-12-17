@@ -1498,3 +1498,157 @@ def test_cross_user_data_isolation():
     assert alice_match["overall_score"] != bob_match["overall_score"]
     assert "python" in [s.lower() for s in alice_match["matching_skills"]]
     assert "python" not in [s.lower() for s in bob_match["matching_skills"]]
+
+
+def test_phase3_normalization_edge_cases():
+    rem = normalize_remotive({
+        "id": 201,
+        "title": "Cloud &amp; Backend Intern",
+        "company_name": "CloudNine &amp; Co",
+        "url": "https://remotive.com/remote-jobs/dev/cloud-intern-201?utm_source=feed",
+        "candidate_required_location": "Anywhere",
+        "description": "<p>Build hybrid cloud tooling with FastAPI and Docker.</p>",
+        "tags": ["Python"],
+        "job_type": "internship",
+        "publication_date": "2026-12-01",
+    })
+    assert rem is not None
+    assert rem["title"] == "Cloud & Backend Intern"
+    assert rem["company"] == "CloudNine & Co"
+    assert rem["work_mode"] == "remote"
+    assert rem["category"] == "internship"
+    assert "fastapi" in rem["required_skills"]
+
+    jbc_no_sal = normalize_jobicy({
+        "id": 301,
+        "jobTitle": "Graduate Backend Engineer",
+        "companyName": "ScaleUp",
+        "url": "https://jobicy.com/jobs/301",
+        "jobGeo": "USA",
+        "jobLevel": "Entry Level",
+        "jobExcerpt": "Work with PostgreSQL and Go.",
+        "annualSalaryMin": None,
+        "annualSalaryMax": None,
+        "salaryCurrency": "USD",
+    })
+    assert jbc_no_sal is not None
+    assert jbc_no_sal["salary_text"] == ""
+    assert jbc_no_sal["category"] == "entry_level"
+    assert jbc_no_sal["work_mode"] == "remote"
+
+    jbc_sal = normalize_jobicy({
+        "id": 302,
+        "jobTitle": "Data Intern",
+        "companyName": "Metrics",
+        "url": "https://jobicy.com/jobs/302",
+        "jobGeo": "Remote",
+        "jobDescription": "SQL and Python",
+        "annualSalaryMin": 50000,
+        "annualSalaryMax": 70000,
+        "salaryCurrency": "USD",
+    })
+    assert jbc_sal is not None
+    assert jbc_sal["salary_text"] == "50,000 - 70,000 USD"
+
+
+def test_phase3_public_discovery_pagination_dedupe_and_unavailable_sources(monkeypatch):
+    anon = TestClient(app)
+
+    async def fake_discover(db, *, query, limit, location="", country="", source=""):
+        jobs = [
+            {
+                "external_id": "p3-r1", "source": "remotive", "title": "Platform Intern p3", "company": "DupCorp",
+                "location": "Berlin", "country": "Germany", "work_mode": "remote",
+                "url": "https://remotive.com/jobs/p3-r1", "application_url": "https://remotive.com/jobs/p3-r1",
+                "description": "Use FastAPI and Kubernetes.", "tags": ["python"], "required_skills": ["python", "fastapi"],
+                "salary_text": "", "posted_at": "2026-12-10", "job_type": "internship", "category": "internship",
+                "dedupe_key": "url::https://remotive.com/jobs/p3-r1",
+            },
+            {
+                "external_id": "p3-j1", "source": "jobicy", "title": "Platform Intern p3", "company": "DupCorp",
+                "location": "Remote", "country": "", "work_mode": "remote",
+                "url": "https://jobicy.com/jobs/p3-j1", "application_url": "https://jobicy.com/jobs/p3-j1",
+                "description": "Use FastAPI and Kubernetes.", "tags": ["python"], "required_skills": ["python"],
+                "salary_text": "", "posted_at": "2026-12-09", "job_type": "internship", "category": "internship",
+                "dedupe_key": "url::https://jobicy.com/jobs/p3-j1",
+            },
+            {
+                "external_id": "p3-a1", "source": "arbeitnow", "title": "Frontend Intern p3", "company": "SoloCo",
+                "location": "Munich", "country": "Germany", "work_mode": "onsite",
+                "url": "https://arbeitnow.com/jobs/p3-a1", "application_url": "https://arbeitnow.com/jobs/p3-a1",
+                "description": "React and TypeScript.", "tags": ["react"], "required_skills": ["react"],
+                "salary_text": "", "posted_at": "2026-12-11", "job_type": "internship", "category": "internship",
+                "dedupe_key": "url::https://arbeitnow.com/jobs/p3-a1",
+            },
+            {
+                "external_id": "p3-a2", "source": "arbeitnow", "title": "Data Analyst p3", "company": "DataCo",
+                "location": "Remote", "country": "India", "work_mode": "remote",
+                "url": "https://arbeitnow.com/jobs/p3-a2", "application_url": "https://arbeitnow.com/jobs/p3-a2",
+                "description": "SQL and Tableau.", "tags": ["sql"], "required_skills": ["sql"],
+                "salary_text": "", "posted_at": "2026-12-08", "job_type": "full_time", "category": "entry_level",
+                "dedupe_key": "url::https://arbeitnow.com/jobs/p3-a2",
+            },
+        ]
+        created, fresh_keys = job_service._upsert_jobs(db, jobs)
+        db.commit()
+        return (
+            created,
+            ["Jobicy timed out; saved listings are still available."],
+            [
+                JobSourceStatusOut(source="remotive", status="available", result_count=1),
+                JobSourceStatusOut(source="arbeitnow", status="available", result_count=2),
+                JobSourceStatusOut(source="jobicy", status="unavailable", result_count=0, warning="Jobicy timed out; saved listings are still available."),
+            ],
+            fresh_keys,
+        )
+
+    monkeypatch.setattr(jobs_router, "discover_and_store_jobs_with_status", fake_discover)
+
+    # Public search without auth: deduplicates DupCorp cross-source entry -> total=3
+    p1 = anon.get("/api/jobs/search", params={"q": "p3", "limit": 2, "page": 1})
+    assert p1.status_code == 200
+    d1 = p1.json()
+    assert d1["total"] == 3
+    assert d1["count"] == 2
+    assert len(d1["warnings"]) == 1
+    assert any(s["status"] == "unavailable" for s in d1["source_statuses"])
+
+    p2 = anon.get("/api/jobs/search", params={"q": "p3", "limit": 2, "page": 2, "discover": "false"})
+    assert p2.status_code == 200
+    d2 = p2.json()
+    assert d2["total"] == 3
+    assert d2["count"] == 1
+
+    # Location filter matches country="Germany" even when location="Berlin" / "Munich"
+    loc_res = anon.get("/api/jobs/search", params={"q": "p3", "location": "Germany", "discover": "false"})
+    assert loc_res.status_code == 200
+    assert loc_res.json()["total"] == 2
+
+    # Skills filter matches description keyword "Kubernetes"
+    skill_res = anon.get("/api/jobs/search", params={"q": "p3", "skills": "Kubernetes", "discover": "false"})
+    assert skill_res.status_code == 200
+    assert skill_res.json()["total"] == 1
+    assert skill_res.json()["results"][0]["company"] == "DupCorp"
+
+    # Source-specific filter still finds Jobicy's listing
+    src_res = anon.get("/api/jobs/search", params={"q": "p3", "source": "jobicy", "discover": "false"})
+    assert src_res.status_code == 200
+    assert src_res.json()["total"] == 1
+    assert src_res.json()["results"][0]["url"] == "https://jobicy.com/jobs/p3-j1"
+
+    # Public suggestions and individual job details + original URL preserved
+    sug = anon.get("/api/jobs/suggestions", params={"q": "Platform p3"})
+    assert sug.status_code == 200
+    assert any("Platform Intern p3" in item for item in sug.json())
+
+    job_db_id = src_res.json()["results"][0]["db_id"]
+    detail = anon.get(f"/api/jobs/{job_db_id}")
+    assert detail.status_code == 200
+    assert detail.json()["application_url"] == "https://jobicy.com/jobs/p3-j1"
+
+    # Saved searches remain protected for anon, accessible for authenticated client
+    assert anon.get("/api/saved-searches").status_code == 401
+    assert anon.post("/api/saved-searches", json={"name": "Anon", "query": "p3", "filters": {}}).status_code == 401
+    authed_ss = client.post("/api/saved-searches", json={"name": "Authed p3", "query": "p3", "filters": {"work_mode": "remote"}})
+    assert authed_ss.status_code == 200
+    client.delete(f"/api/saved-searches/{authed_ss.json()['id']}")

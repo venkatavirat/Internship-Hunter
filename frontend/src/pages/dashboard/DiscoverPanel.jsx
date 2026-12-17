@@ -18,6 +18,39 @@ const SOURCES = [
   ['jobicy', 'Jobicy'],
 ]
 
+const DEFAULT_FILTERS = {
+  source: '',
+  location: '',
+  country: '',
+  skills: '',
+  work_mode: '',
+  category: '',
+  sort: 'relevance',
+  include_expired: false,
+}
+
+const STARTER_QUERIES = [
+  'Software Engineering Intern',
+  'Backend Developer',
+  'Data Analyst',
+  'Frontend Developer',
+  'Machine Learning Intern',
+]
+
+function categoryLabel(category) {
+  if (category === 'internship') return 'Internship'
+  if (category === 'entry_level') return 'Entry level'
+  if (category === 'job') return 'Full-time / other'
+  return ''
+}
+
+function isJobTracked(apps, job) {
+  return (apps || []).some((app) => (
+    (job.url && app.url === job.url)
+    || (job.id && job.source === app.source && String(job.id) === app.job_id)
+  ))
+}
+
 function resultFreshness(job) {
   if (job.is_expired || job.freshness === 'expired') return 'Not seen by source for 45+ days'
   if (job.freshness === 'freshly_fetched') return 'Fetched from source just now'
@@ -82,9 +115,13 @@ export default function DiscoverPanel({ state }) {
     matchResults, matchLoadingIds, matchErrors, batchMatching, matchJobKey, onMatchJob, onMatchVisibleJobs,
     jobFilters, setJobFilters, jobPage, jobTotal, savedSearches, onSaveSearch, onApplySavedSearch, onDeleteSavedSearch,
     selectedJob, jobDetailsLoading, openJobDetails, closeJobDetails,
+    apps, currentUser, openAuthModal,
   } = state
   const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [activeSuggestion, setActiveSuggestion] = useState(-1)
+  const [saveSearchOpen, setSaveSearchOpen] = useState(false)
+  const [saveSearchName, setSaveSearchName] = useState('')
+  const [saveSearchBusy, setSaveSearchBusy] = useState(false)
   const inputId = useId()
   const listId = useId()
   const dialogRef = useRef(null)
@@ -139,7 +176,21 @@ export default function DiscoverPanel({ state }) {
   }
 
   const totalPages = Math.max(1, Math.ceil((jobTotal || 0) / 20))
+  const startItem = jobTotal > 0 ? ((jobPage - 1) * 20) + 1 : 0
+  const endItem = jobTotal > 0 ? ((jobPage - 1) * 20) + jobs.length : 0
   const detailMatch = selectedJob ? matchResults[matchJobKey(selectedJob)] : null
+
+  async function handleSaveSearchSubmit(event) {
+    event.preventDefault()
+    if (!saveSearchName.trim()) return
+    setSaveSearchBusy(true)
+    const ok = await onSaveSearch(saveSearchName.trim())
+    setSaveSearchBusy(false)
+    if (ok) {
+      setSaveSearchOpen(false)
+      setSaveSearchName('')
+    }
+  }
 
   return (
     <section className="dashboard-panel discover-panel">
@@ -210,10 +261,43 @@ export default function DiscoverPanel({ state }) {
           <MagnifyingGlass size={18} aria-hidden="true" />
           {jobsLoading ? 'Searching sources…' : 'Search jobs'}
         </button>
-        <button className="btn btn-secondary" type="button" onClick={onSaveSearch} disabled={jobsLoading}>
+        <button
+          className="btn btn-secondary"
+          type="button"
+          onClick={() => {
+            if (!currentUser) {
+              openAuthModal('Sign in to save searches to your account.')
+              return
+            }
+            setSaveSearchName(query.trim() || 'Saved search')
+            setSaveSearchOpen((open) => !open)
+          }}
+          disabled={jobsLoading}
+        >
           Save search
         </button>
       </form>
+
+      {saveSearchOpen && currentUser && (
+        <form className="save-search-inline" onSubmit={handleSaveSearchSubmit}>
+          <label className="sr-only" htmlFor="save-search-name">Saved search name</label>
+          <input
+            id="save-search-name"
+            type="text"
+            value={saveSearchName}
+            maxLength={200}
+            onChange={(event) => setSaveSearchName(event.target.value)}
+            placeholder="Name this saved search"
+            required
+          />
+          <button className="btn btn-primary btn-sm" type="submit" disabled={saveSearchBusy || !saveSearchName.trim()}>
+            {saveSearchBusy ? 'Saving…' : 'Save'}
+          </button>
+          <button className="btn btn-quiet btn-sm" type="button" onClick={() => setSaveSearchOpen(false)} disabled={saveSearchBusy}>
+            Cancel
+          </button>
+        </form>
+      )}
 
       {suggestionErr && <p className="small muted" role="status">Saved title suggestions are unavailable. You can still search any text.</p>}
 
@@ -249,14 +333,22 @@ export default function DiscoverPanel({ state }) {
             </select>
           </div>
           <div className="field">
-            <label htmlFor="job-category">Employment type</label>
+            <label htmlFor="job-category">Employment &amp; level</label>
             <select id="job-category" value={jobFilters.category} onChange={(event) => updateFilter('category', event.target.value)}>
-              <option value="">Any type</option><option value="internship">Internship</option><option value="entry_level">Entry level</option><option value="job">Other roles</option>
+              <option value="">Any type or level</option><option value="internship">Internship</option><option value="entry_level">Entry level / New grad</option><option value="job">Other roles</option>
             </select>
           </div>
           <div className="field">
             <label htmlFor="job-sort">Sort by</label>
-            <select id="job-sort" value={jobFilters.sort} onChange={(event) => updateFilter('sort', event.target.value)}>
+            <select
+              id="job-sort"
+              value={jobFilters.sort}
+              onChange={(event) => {
+                const nextSort = event.target.value
+                updateFilter('sort', nextSort)
+                if (hasSearched) void onSearch(null, { filters: { ...jobFilters, sort: nextSort }, page: 1, discover: false })
+              }}
+            >
               <option value="relevance">Relevance & freshness</option><option value="recent">Posting date</option><option value="company">Company</option><option value="title">Role title</option>
             </select>
           </div>
@@ -266,10 +358,17 @@ export default function DiscoverPanel({ state }) {
             <input type="checkbox" checked={Boolean(jobFilters.include_expired)} onChange={(event) => updateFilter('include_expired', event.target.checked)} />
             <span>Include listings not seen in sources for 45+ days</span>
           </label>
-          <button className="btn btn-quiet btn-sm" type="button" onClick={() => setJobFilters({
-            source: '', location: '', country: '', skills: '', work_mode: '', category: '', sort: 'relevance', include_expired: false,
-          })}>Reset filters</button>
-          <button className="btn btn-secondary btn-sm" type="button" onClick={() => onSearch(null, { page: 1 })} disabled={jobsLoading}>Apply filters</button>
+          <button
+            className="btn btn-quiet btn-sm"
+            type="button"
+            onClick={() => {
+              setJobFilters(DEFAULT_FILTERS)
+              if (hasSearched) void onSearch(null, { filters: DEFAULT_FILTERS, page: 1, discover: false })
+            }}
+          >
+            Reset filters
+          </button>
+          <button className="btn btn-secondary btn-sm" type="button" onClick={() => onSearch(null, { page: 1, discover: false })} disabled={jobsLoading}>Apply filters</button>
         </div>
       </div>
 
@@ -292,10 +391,13 @@ export default function DiscoverPanel({ state }) {
         <div className="results-toolbar">
           <div>
             <p className="eyebrow caption-3">Opportunities</p>
-            <h3>{jobTotal.toLocaleString()} {jobTotal === 1 ? 'listing' : 'listings'}{jobsSearched ? ` for “${jobsSearched}”` : ''}</h3>
+            <h3>
+              Showing {startItem}–{endItem} of {jobTotal.toLocaleString()} {jobTotal === 1 ? 'listing' : 'listings'}
+              {jobsSearched ? ` for “${jobsSearched}”` : ''}
+            </h3>
           </div>
           <button className="btn btn-secondary btn-sm" type="button" disabled={batchMatching || jobsLoading} onClick={() => onMatchVisibleJobs(false)}>
-            {batchMatching ? 'Matching visible jobs…' : 'Match visible jobs'}
+            {batchMatching ? 'Matching visible jobs…' : currentUser ? 'Match visible jobs' : 'Sign in to match visible jobs'}
           </button>
           {matchErrors.visible && <span className="small text-danger" role="status">{matchErrors.visible}</span>}
         </div>
@@ -310,6 +412,8 @@ export default function DiscoverPanel({ state }) {
             const match = matchResults[key]
             const loading = matchLoadingIds[key]
             const error = matchErrors[key]
+            const tracked = currentUser && isJobTracked(apps, job)
+            const levelLabel = categoryLabel(job.category)
             return (
               <article className="opportunity-card" key={`${job.source}-${job.id}-${job.db_id || ''}`}>
                 <div className="opportunity-card-main">
@@ -321,7 +425,9 @@ export default function DiscoverPanel({ state }) {
                       <div className="opportunity-meta">
                         {job.location && <span><MapPin size={14} aria-hidden="true" />{job.location}</span>}
                         {job.work_mode && job.work_mode !== 'unknown' && <span>{job.work_mode}</span>}
+                        {levelLabel && <span>{levelLabel}</span>}
                         {job.job_type && <span>{job.job_type}</span>}
+                        {job.salary_text && <span>{job.salary_text}</span>}
                       </div>
                     </div>
                     {match && <span className="match-pill"><strong>{match.overall_score}</strong><span>match</span></span>}
@@ -340,8 +446,8 @@ export default function DiscoverPanel({ state }) {
                   <div className="opportunity-actions">
                     <button className="btn btn-secondary btn-sm" type="button" onClick={() => openJobDetails(job)}>View details</button>
                     <button className="btn btn-secondary btn-sm" type="button" onClick={() => prepareJobAnalysis(job)}>Analyze fit</button>
-                    <button className="btn btn-primary btn-sm" type="button" onClick={() => saveJob(job)} disabled={savingJobId === job.id}>
-                      <BookmarkSimple size={16} aria-hidden="true" />{savingJobId === job.id ? 'Saving…' : 'Save to tracker'}
+                    <button className="btn btn-primary btn-sm" type="button" onClick={() => saveJob(job)} disabled={savingJobId === job.id || tracked}>
+                      <BookmarkSimple size={16} aria-hidden="true" />{tracked ? 'Saved in tracker' : savingJobId === job.id ? 'Saving…' : 'Save to tracker'}
                     </button>
                     {(job.application_url || job.url) && (
                       <a className="btn btn-quiet btn-sm" href={job.application_url || job.url} target="_blank" rel="noopener noreferrer">
@@ -353,7 +459,7 @@ export default function DiscoverPanel({ state }) {
                   <div className="match-disclosure">
                     <div className="match-disclosure-actions">
                       <button className="btn btn-quiet btn-sm" type="button" disabled={loading || !job.db_id} onClick={() => onMatchJob(job, false)}>
-                        {loading ? 'Matching…' : match ? 'View match' : 'Match this job'}
+                        {loading ? 'Matching…' : match ? 'View match' : currentUser ? 'Match this job' : 'Sign in to match'}
                       </button>
                       {match && <button className="btn btn-quiet btn-sm" type="button" disabled={loading} onClick={() => onMatchJob(job, true)}>Refresh match</button>}
                       {error && <span className="small text-danger" role="status">{error}</span>}
@@ -376,17 +482,52 @@ export default function DiscoverPanel({ state }) {
       )}
 
       {!jobsLoading && !hasSearched && (
-        <EmptyState icon={MagnifyingGlass} title="Start with any role or skill">
-          Search suggestions are optional. Type a custom title or keyword and press Search jobs to check available sources.
-        </EmptyState>
+        <div className="discovery-onboarding">
+          <EmptyState icon={MagnifyingGlass} title="Start with any role or skill">
+            Search public internships and early-career roles across Remotive, Arbeitnow, and Jobicy — no sign-in required.
+          </EmptyState>
+          <div className="starter-chips" aria-label="Example internship searches">
+            {STARTER_QUERIES.map((starter) => (
+              <button
+                key={starter}
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => chooseSuggestion(starter)}
+              >
+                {starter}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {!jobsLoading && jobs.length === 0 && hasSearched && (
-        <EmptyState icon={MagnifyingGlass} title="No matching listings found">
-          {jobWarnings.length > 0
-            ? 'Some sources were unavailable. Try again later, change the filters, or search a broader phrase.'
-            : 'Try a broader keyword or remove a filter. Previously stored and source-fetched listings are shown separately above.'}
-        </EmptyState>
+        <div className="discovery-onboarding">
+          <EmptyState icon={MagnifyingGlass} title="No matching listings found">
+            {jobWarnings.length > 0
+              ? 'Some sources were unavailable. Try again, change the filters, or search a broader phrase.'
+              : 'Try a broader keyword or clear filters to check all available listings.'}
+          </EmptyState>
+          <div className="starter-chips">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setJobFilters(DEFAULT_FILTERS)
+                void onSearch(null, { filters: DEFAULT_FILTERS, page: 1, discover: false })
+              }}
+            >
+              Reset filters &amp; search saved
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onSearch(null, { page: 1, discover: true })}
+            >
+              Retry search
+            </button>
+          </div>
+        </div>
       )}
 
       {savedSearches?.length > 0 && (
@@ -457,8 +598,14 @@ export default function DiscoverPanel({ state }) {
                 closeDetails()
                 prepareJobAnalysis(selectedJob)
               }}>Analyze fit</button>
-              <button className="btn btn-primary" type="button" onClick={() => saveJob(selectedJob)} disabled={savingJobId === selectedJob.id}>
-                <BookmarkSimple size={17} aria-hidden="true" />{savingJobId === selectedJob.id ? 'Saving…' : 'Add to tracker'}
+              <button
+                className="btn btn-primary"
+                type="button"
+                onClick={() => saveJob(selectedJob)}
+                disabled={savingJobId === selectedJob.id || (currentUser && isJobTracked(apps, selectedJob))}
+              >
+                <BookmarkSimple size={17} aria-hidden="true" />
+                {currentUser && isJobTracked(apps, selectedJob) ? 'Saved in tracker' : savingJobId === selectedJob.id ? 'Saving…' : 'Add to tracker'}
               </button>
               {(selectedJob.application_url || selectedJob.url) && (
                 <a className="btn btn-quiet" href={selectedJob.application_url || selectedJob.url} target="_blank" rel="noopener noreferrer">

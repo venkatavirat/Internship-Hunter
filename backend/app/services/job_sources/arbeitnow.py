@@ -20,19 +20,19 @@ ARBEITNOW_URL = "https://www.arbeitnow.com/api/job-board-api"
 
 
 def normalize_arbeitnow(item: dict[str, Any]) -> dict[str, Any] | None:
-    title = str(item.get("title") or "").strip()
+    title = clean_text(item.get("title"))
     url = normalize_url(str(item.get("url") or ""))
     if not title or not url:
         return None
-    company = str(item.get("company_name") or "")
+    company = clean_text(item.get("company_name"))
     description = clean_text(item.get("description"))[:12000]
-    location = str(item.get("location") or "")
+    location = clean_text(item.get("location"))
     remote = bool(item.get("remote"))
     if remote and not location:
         location = "Remote"
-    tags = [str(tag) for tag in (item.get("tags") or []) if str(tag).strip()][:12]
+    tags = [clean_text(tag) for tag in (item.get("tags") or []) if clean_text(tag)][:12]
     job_types = item.get("job_types")
-    job_type = str(job_types[0]) if isinstance(job_types, list) and job_types else ""
+    job_type = clean_text(job_types[0]) if isinstance(job_types, list) and job_types else ""
     return {
         "external_id": id_for("arbeitnow", str(item.get("slug") or ""), title, company, url),
         "source": "arbeitnow",

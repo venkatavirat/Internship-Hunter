@@ -62,24 +62,42 @@ def infer_country(location: str) -> str:
     return ""
 
 
-def infer_work_mode(*parts: str) -> str:
-    value = " ".join(part for part in parts if part).lower()
-    if "hybrid" in value:
+def infer_work_mode(location: str = "", job_type: str = "", description: str = "") -> str:
+    primary = f"{location or ''} {job_type or ''}".lower()
+    if "hybrid" in primary:
         return "hybrid"
-    if any(term in value for term in ("remote", "work from home", "anywhere", "worldwide")):
+    if any(term in primary for term in ("remote", "work from home", "anywhere", "worldwide")):
         return "remote"
-    if any(term in value for term in ("on-site", "onsite", "in office")):
+    if any(term in primary for term in ("on-site", "onsite", "in office", "in-person")):
+        return "onsite"
+
+    desc = (description or "").lower()
+    if re.search(r"\bhybrid\s+(?:work|role|model|schedule|position|environment|office|setup)\b", desc):
+        return "hybrid"
+    if any(term in desc for term in ("fully remote", "100% remote", "work from home", "remote position", "remote role", "remote")):
+        return "remote"
+    if any(term in desc for term in ("on-site", "onsite", "in-office", "in person")):
         return "onsite"
     return "unknown"
 
 
-def infer_category(title: str, tags: list[str], job_type: str) -> str:
-    value = f"{title} {' '.join(tags)} {job_type}".lower()
-    if "intern" in value:
+def infer_category(title: str, tags: list[str], job_type: str, job_level: str = "") -> str:
+    value = f"{title} {' '.join(tags)} {job_type} {job_level}".lower()
+    if any(term in value for term in ("intern", "co-op", "coop", "apprentice", "trainee")):
         return "internship"
-    if any(term in value for term in ("junior", "entry", "graduate", "early career")):
+    if any(term in value for term in ("junior", "entry", "graduate", "new grad", "early career", "fresher")):
         return "entry_level"
     return "job"
+
+
+_SKILL_PATTERNS: tuple[str, ...] = (
+    "python", "java", "javascript", "typescript", "react", "next.js", "node", "node.js",
+    "fastapi", "django", "flask", "spring", "sql", "postgresql", "postgres", "mysql",
+    "mongodb", "redis", "graphql", "aws", "gcp", "azure", "docker", "kubernetes",
+    "git", "linux", "c++", "c#", "go", "rust", "pandas", "numpy", "scikit-learn",
+    "pytorch", "tensorflow", "machine learning", "data analysis", "excel", "tableau",
+    "power bi", "figma", "ci/cd", "terraform",
+)
 
 
 def extract_skills(tags: list[str], description: str) -> list[str]:
@@ -91,11 +109,16 @@ def extract_skills(tags: list[str], description: str) -> list[str]:
             skills.append(value)
             seen.add(value.casefold())
     text = (description or "").lower()
-    for token in ("python", "java", "javascript", "typescript", "react", "node", "sql", "aws", "docker", "git", "excel", "figma"):
-        if re.search(rf"\b{re.escape(token)}\b", text) and token.casefold() not in seen:
+    for token in _SKILL_PATTERNS:
+        pattern = (
+            rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])"
+            if len(token) <= 3 or any(ch in token for ch in "+#./")
+            else rf"\b{re.escape(token)}\b"
+        )
+        if re.search(pattern, text) and token.casefold() not in seen:
             skills.append(token)
             seen.add(token.casefold())
-    return skills[:15]
+    return skills[:20]
 
 
 def parse_posted_at(value: Any) -> str:
@@ -119,6 +142,33 @@ def salary_text(*values: Any) -> str:
         if text and text.lower() not in {"0", "none", "null", "nan"}:
             return text[:120]
     return ""
+
+
+def format_salary_range(min_val: Any = None, max_val: Any = None, currency: Any = None) -> str:
+    def _num(val: Any) -> str:
+        if val is None or val == "":
+            return ""
+        if isinstance(val, (int, float)):
+            if val <= 0:
+                return ""
+            return f"{int(val):,}" if float(val).is_integer() else f"{val:,}"
+        text = str(val).strip()
+        if not text or text.lower() in {"0", "none", "null", "nan"}:
+            return ""
+        return text
+
+    lo = _num(min_val)
+    hi = _num(max_val)
+    cur = str(currency or "").strip().upper()
+    if cur in {"NONE", "NULL", "NAN"}:
+        cur = ""
+    if lo and hi and lo != hi:
+        out = f"{lo} - {hi}"
+    elif lo or hi:
+        out = lo or hi
+    else:
+        return ""
+    return f"{out} {cur}".strip()[:120]
 
 
 def query_matches(query: str, haystack: str) -> bool:
