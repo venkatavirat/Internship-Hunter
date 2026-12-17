@@ -10,8 +10,11 @@ from ..models.schemas import JobMatchResultOut
 from .matching_service import ALGORITHM_VERSION, compute_match, job_fingerprint, maybe_enhance_with_ai, profile_fingerprint
 
 
-def _get_profile(db: Session, user_id: int) -> tuple[dict[str, Any], str]:
-    profile = db.query(Profile).filter(Profile.user_id == user_id).order_by(Profile.id.asc()).first()
+def _get_profile(db: Session, user_id: int | None = None) -> tuple[dict[str, Any], str]:
+    query = db.query(Profile)
+    if user_id is not None:
+        query = query.filter(Profile.user_id == user_id)
+    profile = query.order_by(Profile.id.asc()).first()
     extra = (
         db.query(ProfileExtra)
         .filter(ProfileExtra.profile_id == (profile.id if profile else -1))
@@ -50,11 +53,12 @@ def _job_dict(job: JobListing) -> dict[str, Any]:
     }
 
 
-def _load_cached(db: Session, *, user_id: int, job_id: int, profile_fp: str, job_fp: str) -> MatchResult | None:
+def _load_cached(db: Session, *, user_id: int | None, job_id: int, profile_fp: str, job_fp: str) -> MatchResult | None:
+    user_filter = MatchResult.user_id == user_id if user_id is not None else MatchResult.user_id.is_(None)
     rows = (
         db.query(MatchResult)
         .filter(
-            MatchResult.user_id == user_id,
+            user_filter,
             MatchResult.job_id == job_id,
             MatchResult.profile_fingerprint == profile_fp,
             MatchResult.job_fingerprint == job_fp,
@@ -107,7 +111,7 @@ def _update_cache_row(row: MatchResult, result: dict[str, Any]) -> None:
     row.updated_at = utcnow()
 
 
-def _sync_tracked_application_score(db: Session, *, user_id: int, job: JobListing, score: int) -> bool:
+def _sync_tracked_application_score(db: Session, *, user_id: int | None, job: JobListing, score: int) -> bool:
     identities = []
     if job.url:
         identities.append(Application.url == job.url)
@@ -117,7 +121,10 @@ def _sync_tracked_application_score(db: Session, *, user_id: int, job: JobListin
         return False
 
     changed = False
-    tracked = db.query(Application).filter(Application.user_id == user_id, or_(*identities)).all()
+    query = db.query(Application).filter(or_(*identities))
+    if user_id is not None:
+        query = query.filter(Application.user_id == user_id)
+    tracked = query.all()
     for application in tracked:
         if application.match_score != score:
             application.match_score = score
@@ -125,7 +132,7 @@ def _sync_tracked_application_score(db: Session, *, user_id: int, job: JobListin
     return changed
 
 
-async def match_job(db: Session, *, user_id: int, job_id: int, force_refresh: bool = False, use_ai: bool = True) -> JobMatchResultOut:
+async def match_job(db: Session, *, user_id: int | None = None, job_id: int, force_refresh: bool = False, use_ai: bool = True) -> JobMatchResultOut:
     job_row = db.query(JobListing).filter(JobListing.id == job_id).first()
     if not job_row:
         raise ValueError("Job not found")
@@ -148,12 +155,20 @@ async def match_job(db: Session, *, user_id: int, job_id: int, force_refresh: bo
                     db.add(cached)
                     db.commit()
                     db.refresh(cached)
-                    return _row_to_out(cached, cached=True)
+                    return _row_to_out(cached, cached=False)
+            if _sync_tracked_application_score(db, user_id=user_id, job=job_row, score=cached.overall_score):
+                db.commit()
             return _row_to_out(cached, cached=True)
 
-    result = compute_match(profile=profile, job=job)
+    base = compute_match(profile=profile, job=job)
+    base["job_id"] = job_id
     if use_ai:
-        result = await maybe_enhance_with_ai(result, profile=profile, job=job)
+        result = await maybe_enhance_with_ai(base, profile=profile, job=job)
+    else:
+        result = dict(base)
+        result["ai_used"] = False
+        result["ai_status"] = "skipped"
+        result["ai_note"] = "Deterministic score shown (AI explanation not requested)."
 
     row = _load_cached(db, user_id=user_id, job_id=job_id, profile_fp=profile_fp, job_fp=job_fp)
     if not row:
@@ -183,7 +198,7 @@ async def match_job(db: Session, *, user_id: int, job_id: int, force_refresh: bo
     return _row_to_out(row, cached=False)
 
 
-async def match_jobs(db: Session, *, user_id: int, job_ids: list[int], force_refresh: bool = False, use_ai: bool = True) -> tuple[str, list[JobMatchResultOut], list[str]]:
+async def match_jobs(db: Session, *, user_id: int | None = None, job_ids: list[int], force_refresh: bool = False, use_ai: bool = True) -> tuple[str, list[JobMatchResultOut], list[str]]:
     profile, profile_fp = _get_profile(db, user_id)
     warnings: list[str] = []
     if not any((profile.get(k) or "").strip() for k in ["skills", "resume_text", "projects", "experience", "education"]):

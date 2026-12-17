@@ -1,12 +1,25 @@
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_email(value: str) -> str:
+    cleaned = (value or "").strip().lower()
+    if not cleaned or len(cleaned) > 320 or not _EMAIL_RE.match(cleaned):
+        raise ValueError("Enter a valid email address")
+    return cleaned
+
+
+EmailAddress = Annotated[str, AfterValidator(_validate_email)]
 
 
 class UserOut(BaseModel):
     id: int
-    email: EmailStr
+    email: EmailAddress
     role: Literal["user", "admin"]
     is_active: bool
     created_at: datetime
@@ -14,12 +27,12 @@ class UserOut(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    email: EmailStr
+    email: EmailAddress
     password: str = Field(min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: EmailAddress
     password: str = Field(min_length=1, max_length=128)
 
 

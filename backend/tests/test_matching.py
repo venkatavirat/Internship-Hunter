@@ -333,13 +333,14 @@ def test_corrupt_match_cache_surfaces_refresh_error_instead_of_a_fabricated_resu
     with pytest.raises(RuntimeError, match="force a refresh"):
         asyncio.run(match_job(session, job_id=job.id, use_ai=False))
 
+    from types import SimpleNamespace
     from fastapi import HTTPException
 
     from app.models.schemas import JobMatchRequest
     from app.routers.jobs import jobs_match_one
 
     with pytest.raises(HTTPException) as error:
-        asyncio.run(jobs_match_one(job.id, JobMatchRequest(use_ai=False), session))
+        asyncio.run(jobs_match_one(job.id, JobMatchRequest(use_ai=False), current_user=SimpleNamespace(id=None), db=session))
     assert error.value.status_code == 409
     assert "force a refresh" in error.value.detail
 

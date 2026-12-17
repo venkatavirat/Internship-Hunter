@@ -2,14 +2,13 @@ import io
 import json
 from difflib import SequenceMatcher
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from fastapi.security import HTTPBasicCredentials
 from sqlalchemy.orm import Session
 
-from ..auth import auth_or_automation_secret, security
+from ..auth import require_authenticated_user
 from ..db import get_db
-from ..models.db_models import Profile, ProfileExtra, ResumeVersion
+from ..models.db_models import Profile, ProfileExtra, ResumeVersion, User
 from ..models.schemas import (
     ResumeAssistRequest,
     ResumeAssistResponse,
@@ -35,13 +34,6 @@ from ..services.automation_service import get_or_create_profile
 
 router = APIRouter()
 MAX_RESUME_UPLOAD_BYTES = 5 * 1024 * 1024
-
-
-def _require_access(
-    x_automation_secret: str | None = Header(default=None),
-    credentials: HTTPBasicCredentials | None = Depends(security),
-):
-    auth_or_automation_secret(x_automation_secret, credentials)
 
 
 def _get_or_create_extra(db: Session, profile_id: int) -> ProfileExtra:
@@ -129,10 +121,15 @@ async def resume_extract(file: UploadFile = File(...)) -> ResumeExtractResponse:
 
 
 @router.post("/resume/versions", response_model=ResumeVersionOut)
-def create_resume_version(payload: ResumeVersionCreate, db: Session = Depends(get_db)) -> ResumeVersionOut:
-    profile = get_or_create_profile(db)
+def create_resume_version(
+    payload: ResumeVersionCreate,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> ResumeVersionOut:
+    profile = get_or_create_profile(db, user_id=current_user.id)
     structured = payload.structured or {}
     v = ResumeVersion(
+        user_id=current_user.id,
         profile_id=profile.id,
         kind=(payload.kind or "uploaded")[:50],
         label=(payload.label or payload.kind or "Resume version")[:300],
@@ -151,17 +148,39 @@ def create_resume_version(payload: ResumeVersionCreate, db: Session = Depends(ge
 
 
 @router.get("/resume/versions", response_model=list[ResumeVersionOut])
-def list_resume_versions(db: Session = Depends(get_db)) -> list[ResumeVersionOut]:
-    profile = get_or_create_profile(db)
-    rows = db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).order_by(ResumeVersion.id.desc()).limit(50).all()
+def list_resume_versions(
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> list[ResumeVersionOut]:
+    profile = get_or_create_profile(db, user_id=current_user.id)
+    rows = (
+        db.query(ResumeVersion)
+        .filter(ResumeVersion.user_id == current_user.id, ResumeVersion.profile_id == profile.id)
+        .order_by(ResumeVersion.id.desc())
+        .limit(50)
+        .all()
+    )
     return [_version_to_out(v) for v in rows]
 
 
 @router.get("/resume/versions/compare", response_model=ResumeCompareResponse)
-def compare_resume_versions(left_id: int, right_id: int, db: Session = Depends(get_db)) -> ResumeCompareResponse:
-    profile = get_or_create_profile(db)
-    left = db.query(ResumeVersion).filter(ResumeVersion.id == left_id, ResumeVersion.profile_id == profile.id).first()
-    right = db.query(ResumeVersion).filter(ResumeVersion.id == right_id, ResumeVersion.profile_id == profile.id).first()
+def compare_resume_versions(
+    left_id: int,
+    right_id: int,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> ResumeCompareResponse:
+    profile = get_or_create_profile(db, user_id=current_user.id)
+    left = (
+        db.query(ResumeVersion)
+        .filter(ResumeVersion.id == left_id, ResumeVersion.user_id == current_user.id, ResumeVersion.profile_id == profile.id)
+        .first()
+    )
+    right = (
+        db.query(ResumeVersion)
+        .filter(ResumeVersion.id == right_id, ResumeVersion.user_id == current_user.id, ResumeVersion.profile_id == profile.id)
+        .first()
+    )
     if not left or not right:
         raise HTTPException(status_code=404, detail="Resume version not found")
     text_diff = compare_resume_texts(left.resume_text, right.resume_text)
@@ -188,16 +207,24 @@ def compare_resume_versions(left_id: int, right_id: int, db: Session = Depends(g
 
 
 @router.get("/resume/versions/{version_id}", response_model=ResumeVersionOut)
-def get_resume_version(version_id: int, db: Session = Depends(get_db)) -> ResumeVersionOut:
-    profile = get_or_create_profile(db)
-    v = db.query(ResumeVersion).filter(ResumeVersion.id == version_id, ResumeVersion.profile_id == profile.id).first()
+def get_resume_version(
+    version_id: int,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> ResumeVersionOut:
+    profile = get_or_create_profile(db, user_id=current_user.id)
+    v = (
+        db.query(ResumeVersion)
+        .filter(ResumeVersion.id == version_id, ResumeVersion.user_id == current_user.id, ResumeVersion.profile_id == profile.id)
+        .first()
+    )
     if not v:
         raise HTTPException(status_code=404, detail="Resume version not found")
     return _version_to_out(v)
 
 
-def _profile_for_download(db: Session) -> tuple[Profile, ProfileExtra]:
-    profile = get_or_create_profile(db)
+def _profile_for_download(db: Session, user_id: int) -> tuple[Profile, ProfileExtra]:
+    profile = get_or_create_profile(db, user_id=user_id)
     extra = _get_or_create_extra(db, profile.id)
     return profile, extra
 
@@ -225,9 +252,13 @@ def _verified_resume_sections(profile: Profile, extra: ProfileExtra, payload: Re
     )
 
 
-@router.post('/resume/tailored-pdf', dependencies=[Depends(_require_access)])
-def resume_tailored_pdf(payload: ResumeDownloadRequest, db: Session = Depends(get_db)):
-    profile, _extra = _profile_for_download(db)
+@router.post('/resume/tailored-pdf')
+def resume_tailored_pdf(
+    payload: ResumeDownloadRequest,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+):
+    profile, _extra = _profile_for_download(db, current_user.id)
     sections = _verified_resume_sections(profile, _extra, payload)
     pdf = build_resume_pdf(
         name=profile.name or 'Candidate',
@@ -240,9 +271,13 @@ def resume_tailored_pdf(payload: ResumeDownloadRequest, db: Session = Depends(ge
     return Response(content=pdf, media_type='application/pdf', headers={'Content-Disposition': 'attachment; filename="profile_resume.pdf"'})
 
 
-@router.post('/resume/tailored-docx', dependencies=[Depends(_require_access)])
-def resume_tailored_docx(payload: ResumeDownloadRequest, db: Session = Depends(get_db)):
-    profile, _extra = _profile_for_download(db)
+@router.post('/resume/tailored-docx')
+def resume_tailored_docx(
+    payload: ResumeDownloadRequest,
+    current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+):
+    profile, _extra = _profile_for_download(db, current_user.id)
     sections = _verified_resume_sections(profile, _extra, payload)
     docx = build_resume_docx(
         name=profile.name or 'Candidate',

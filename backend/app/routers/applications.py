@@ -56,7 +56,19 @@ def update_application(app_id: int, payload: ApplicationUpdate, current_user: Us
     app = _owned_query(db, current_user.id).filter(Application.id == app_id).first()
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "url" in updates:
+        next_url = (updates["url"] or "").strip()
+        updates["url"] = next_url
+        if next_url:
+            duplicate = (
+                _owned_query(db, current_user.id)
+                .filter(Application.url == next_url, Application.id != app_id)
+                .first()
+            )
+            if duplicate:
+                raise HTTPException(status_code=409, detail="Another application already uses this URL.")
+    for field, value in updates.items():
         setattr(app, field, value)
     db.add(app)
     db.commit()
@@ -71,4 +83,4 @@ def delete_application(app_id: int, current_user: User = Depends(require_authent
         raise HTTPException(status_code=404, detail="Application not found")
     db.delete(app)
     db.commit()
-    return {"ok": True}
+    return {"deleted": True, "id": app_id}

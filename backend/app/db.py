@@ -207,7 +207,7 @@ def _ensure_match_result_schema(target_engine=None) -> None:
                 conn.exec_driver_sql(
                     "CREATE UNIQUE INDEX uq_match_result_cache_key_v2 "
                     "ON match_results "
-                    "(user_id, job_id, profile_fingerprint, job_fingerprint, algorithm_version)"
+                    "(COALESCE(user_id, 0), job_id, profile_fingerprint, job_fingerprint, algorithm_version)"
                 )
         except IntegrityError:
             logger.warning(

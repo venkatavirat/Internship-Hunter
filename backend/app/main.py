@@ -50,9 +50,11 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix="/api", tags=["auth"])
     app.include_router(admin.router, prefix="/api", tags=["admin"])
     # Data/AI endpoints are protected and user-scoped.
+    # Public job discovery endpoints (/jobs/search, /jobs/suggestions, /jobs/{id}) remain accessible;
+    # personalized match and saved-search routes in jobs.py enforce require_authenticated_user.
     app.include_router(ai.router, prefix="/api", tags=["ai"], dependencies=protected)
     app.include_router(profile.router, prefix="/api", tags=["profile"], dependencies=protected)
-    app.include_router(jobs.router, prefix="/api", tags=["jobs"], dependencies=protected)
+    app.include_router(jobs.router, prefix="/api", tags=["jobs"])
     app.include_router(analyze.router, prefix="/api", tags=["analyze"], dependencies=protected)
     app.include_router(resume.router, prefix="/api", tags=["resume"], dependencies=protected)
     app.include_router(applications.router, prefix="/api", tags=["applications"], dependencies=protected)

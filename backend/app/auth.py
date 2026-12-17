@@ -127,34 +127,22 @@ def auth_or_automation_secret(
     credentials: HTTPBasicCredentials | None,
     request: Request | None = None,
     db: Session | None = None,
-) -> bool:
-    """Allow scheduler secret OR authenticated admin/session/legacy auth."""
+) -> tuple[bool, User | None]:
+    """Allow scheduler secret OR authenticated session/legacy/local user.
+
+    Returns (is_scheduled, user_or_none).
+    """
     settings = get_settings()
     automation_secret = getattr(settings, "automation_secret", "")
     if automation_secret and x_automation_secret and hmac.compare_digest(x_automation_secret, automation_secret):
-        return True
-    # No secret provided: require authenticated admin-capable access.
+        return True, None
     if request is not None and db is not None:
-        user = get_current_user_optional(request, db)
-        if user:
-            if user.role != "admin":
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
-            return False
-        legacy_user = _legacy_basic_admin_user(credentials, db)
-        if legacy_user:
-            if legacy_user.role != "admin":
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
-            return False
-        if automation_secret and not (settings.app_access_user and settings.app_access_password) and not getattr(settings, "auth_seed_local_dev", False):
-            raise _unauthorized()
-        if settings.app_access_user or settings.app_access_password or getattr(settings, "auth_seed_local_dev", False):
-            raise _unauthorized()
-        return False
-    # Back-compat path (old call shape) - keep previous behavior.
+        user = require_authenticated_user(request=request, credentials=credentials, db=db)
+        return False, user
     if automation_secret and not (settings.app_access_user and settings.app_access_password):
         raise _unauthorized()
     require_app_auth_simple(credentials)
-    return False
+    return False, None
 
 
 def require_app_auth_simple(credentials: HTTPBasicCredentials | None = Depends(security)) -> None:

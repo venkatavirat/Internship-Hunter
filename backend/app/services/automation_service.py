@@ -25,8 +25,34 @@ def _safe_json(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, default=str)
 
 
-def get_or_create_settings(db: Session) -> AutomationSettings:
-    settings = db.get(AutomationSettings, 1)
+def get_or_create_settings(db: Session, user_id: int | None = None) -> AutomationSettings:
+    if user_id is not None:
+        settings = (
+            db.query(AutomationSettings)
+            .filter(AutomationSettings.user_id == user_id)
+            .order_by(AutomationSettings.id.asc())
+            .first()
+        )
+        if not settings:
+            orphan = (
+                db.query(AutomationSettings)
+                .filter(AutomationSettings.user_id.is_(None))
+                .order_by(AutomationSettings.id.asc())
+                .first()
+            )
+            if orphan:
+                orphan.user_id = user_id
+                db.add(orphan)
+                db.commit()
+                db.refresh(orphan)
+                return orphan
+            settings = AutomationSettings(user_id=user_id)
+            db.add(settings)
+            db.commit()
+            db.refresh(settings)
+        return settings
+
+    settings = db.query(AutomationSettings).order_by(AutomationSettings.updated_at.desc(), AutomationSettings.id.asc()).first()
     if not settings:
         settings = AutomationSettings(id=1)
         db.add(settings)
@@ -35,18 +61,39 @@ def get_or_create_settings(db: Session) -> AutomationSettings:
     return settings
 
 
-def get_or_create_profile(db: Session) -> Profile:
-    profile = db.query(Profile).order_by(Profile.id.asc()).first()
+def get_or_create_profile(db: Session, user_id: int | None = None) -> Profile:
+    query = db.query(Profile)
+    if user_id is not None:
+        query = query.filter(Profile.user_id == user_id)
+    profile = query.order_by(Profile.id.asc()).first()
     if not profile:
-        profile = Profile()
+        profile = Profile(user_id=user_id)
         db.add(profile)
         db.commit()
         db.refresh(profile)
     return profile
 
 
-def log_event(db: Session, *, run_id: int | None, level: str, event: str, message: str, job_key: str = "") -> None:
-    db.add(AutomationLog(run_id=run_id, level=level, event=event, message=message[:4000], job_key=job_key[:300]))
+def log_event(
+    db: Session,
+    *,
+    run_id: int | None,
+    level: str,
+    event: str,
+    message: str,
+    job_key: str = "",
+    user_id: int | None = None,
+) -> None:
+    db.add(
+        AutomationLog(
+            user_id=user_id,
+            run_id=run_id,
+            level=level,
+            event=event,
+            message=message[:4000],
+            job_key=job_key[:300],
+        )
+    )
     db.commit()
 
 
@@ -85,10 +132,18 @@ def _run_gate(settings: AutomationSettings, kind: str) -> tuple[str, str] | None
     return None
 
 
-async def run_discovery_and_automation(db: Session, *, query: str, limit: int, kind: str = "manual") -> AutomationRun:
-    settings = get_or_create_settings(db)
-    profile = get_or_create_profile(db)
-    run = AutomationRun(kind=kind, status="running")
+async def run_discovery_and_automation(
+    db: Session,
+    *,
+    query: str,
+    limit: int,
+    kind: str = "manual",
+    user_id: int | None = None,
+) -> AutomationRun:
+    settings = get_or_create_settings(db, user_id=user_id)
+    effective_user_id = user_id if user_id is not None else settings.user_id
+    profile = get_or_create_profile(db, user_id=effective_user_id)
+    run = AutomationRun(user_id=effective_user_id, kind=kind, status="running")
     db.add(run)
     db.commit()
     db.refresh(run)
@@ -102,13 +157,13 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
             db.add(run)
             db.commit()
             db.refresh(run)
-            log_event(db, run_id=run.id, level="warning", event=run.status, message=run.message)
+            log_event(db, run_id=run.id, level="warning", event=run.status, message=run.message, user_id=effective_user_id)
             return run
 
         results, warnings = await search_jobs_detailed(query, limit=limit)
         stats.discovered = len(results)
         for warning in warnings:
-            log_event(db, run_id=run.id, level="warning", event="source_warning", message=warning)
+            log_event(db, run_id=run.id, level="warning", event="source_warning", message=warning, user_id=effective_user_id)
 
         interrupted: tuple[str, str] | None = None
         for job in results:
@@ -145,11 +200,14 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
                 listing.eligibility = reason
                 db.add(listing)
                 db.commit()
-                log_event(db, run_id=run.id, level="info", event="skipped_preference", message=reason, job_key=listing.dedupe_key)
+                log_event(db, run_id=run.id, level="info", event="skipped_preference", message=reason, job_key=listing.dedupe_key, user_id=effective_user_id)
                 continue
 
-            # Skip already-applied duplicates.
-            existing_app = db.query(Application).filter(Application.url == listing.url, Application.url != "", Application.status.in_(["applied"])).first()
+            # Skip already-applied duplicates for this user.
+            app_query = db.query(Application).filter(Application.url == listing.url, Application.url != "", Application.status.in_(["applied"]))
+            if effective_user_id is not None:
+                app_query = app_query.filter(Application.user_id == effective_user_id)
+            existing_app = app_query.first()
             if existing_app:
                 listing.status = "applied"
                 listing.eligibility = "Duplicate prevented: already applied"
@@ -191,7 +249,7 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
                     listing.eligibility = "AI evaluation unavailable"
                     db.add(listing)
                     db.commit()
-                    log_event(db, run_id=run.id, level="warning", event="ai_eval_failed", message=f"AI evaluation failed: {type(exc).__name__}", job_key=listing.dedupe_key)
+                    log_event(db, run_id=run.id, level="warning", event="ai_eval_failed", message=f"AI evaluation failed: {type(exc).__name__}", job_key=listing.dedupe_key, user_id=effective_user_id)
                     continue
 
             db.refresh(settings)
@@ -203,15 +261,22 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
             if settings.enabled and not settings.paused and listing.status == "eligible":
                 # daily limit based on applications created as applied/submitted today
                 today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-                applied_today = db.query(func.count(Application.id)).filter(Application.created_at >= today_start, Application.status.in_(["applied", "queued", "manual_review"])).scalar() or 0
+                limit_query = db.query(func.count(Application.id)).filter(Application.created_at >= today_start, Application.status.in_(["applied", "queued", "manual_review"]))
+                if effective_user_id is not None:
+                    limit_query = limit_query.filter(Application.user_id == effective_user_id)
+                applied_today = limit_query.scalar() or 0
                 if applied_today >= settings.daily_limit:
-                    log_event(db, run_id=run.id, level="warning", event="daily_limit", message="Daily application limit reached; leaving remaining jobs eligible.")
+                    log_event(db, run_id=run.id, level="warning", event="daily_limit", message="Daily application limit reached; leaving remaining jobs eligible.", user_id=effective_user_id)
                     break
 
-                existing_tracker = db.query(Application).filter(Application.url == listing.url, Application.url != "").first()
+                tracker_query = db.query(Application).filter(Application.url == listing.url, Application.url != "")
+                if effective_user_id is not None:
+                    tracker_query = tracker_query.filter(Application.user_id == effective_user_id)
+                existing_tracker = tracker_query.first()
                 if not existing_tracker:
                     note = "Queued by automation. Real submission requires a permitted form workflow; mock mode records no external submission."
                     db.add(Application(
+                        user_id=effective_user_id,
                         job_id=listing.external_id,
                         source=listing.source,
                         title=listing.title,
@@ -227,7 +292,7 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
                     stats.queued += 1
                     db.add(listing)
                     db.commit()
-                    log_event(db, run_id=run.id, level="info", event="queued", message="Application queued for review/submission workflow.", job_key=listing.dedupe_key)
+                    log_event(db, run_id=run.id, level="info", event="queued", message="Application queued for review/submission workflow.", job_key=listing.dedupe_key, user_id=effective_user_id)
 
         run.status = interrupted[0] if interrupted else "completed"
         run.discovered = stats.discovered
@@ -241,7 +306,7 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
         db.commit()
         db.refresh(run)
         level = "warning" if interrupted else "info"
-        log_event(db, run_id=run.id, level=level, event=run.status, message=run.message)
+        log_event(db, run_id=run.id, level=level, event=run.status, message=run.message, user_id=effective_user_id)
         return run
     except Exception as exc:
         run.status = "failed"
@@ -255,22 +320,32 @@ async def run_discovery_and_automation(db: Session, *, query: str, limit: int, k
         db.add(run)
         db.commit()
         db.refresh(run)
-        log_event(db, run_id=run.id, level="error", event="failed", message=run.message)
+        log_event(db, run_id=run.id, level="error", event="failed", message=run.message, user_id=effective_user_id)
         return run
 
 
-def build_status(db: Session) -> dict:
-    settings = get_or_create_settings(db)
-    last_run = db.query(AutomationRun).order_by(AutomationRun.id.desc()).first()
+def build_status(db: Session, user_id: int | None = None) -> dict:
+    settings = get_or_create_settings(db, user_id=user_id)
+    effective_user_id = user_id if user_id is not None else settings.user_id
+
+    run_query = db.query(AutomationRun)
+    app_query = db.query(Application)
+    log_query = db.query(AutomationLog)
+    if effective_user_id is not None:
+        run_query = run_query.filter(AutomationRun.user_id == effective_user_id)
+        app_query = app_query.filter(Application.user_id == effective_user_id)
+        log_query = log_query.filter(AutomationLog.user_id == effective_user_id)
+
+    last_run = run_query.order_by(AutomationRun.id.desc()).first()
     counts = {
-        "saved": db.query(func.count(Application.id)).filter(Application.status == "saved").scalar() or 0,
-        "queued": db.query(func.count(Application.id)).filter(Application.status == "queued").scalar() or 0,
-        "manual_review": db.query(func.count(Application.id)).filter(Application.status == "manual_review").scalar() or 0,
-        "applied": db.query(func.count(Application.id)).filter(Application.status == "applied").scalar() or 0,
-        "failed": db.query(func.count(Application.id)).filter(Application.status == "failed").scalar() or 0,
+        "saved": app_query.filter(Application.status == "saved").count(),
+        "queued": app_query.filter(Application.status == "queued").count(),
+        "manual_review": app_query.filter(Application.status == "manual_review").count(),
+        "applied": app_query.filter(Application.status == "applied").count(),
+        "failed": app_query.filter(Application.status == "failed").count(),
     }
     queue_size = db.query(func.count(JobListing.id)).filter(JobListing.status.in_(["eligible", "queued"])).scalar() or 0
-    recent_logs = db.query(AutomationLog).order_by(AutomationLog.id.desc()).limit(20).all()
+    recent_logs = log_query.order_by(AutomationLog.id.desc()).limit(20).all()
     worker_note = (
         "Cloud-safe discovery/evaluation runs are available. Browser auto-submit is limited to local/mock flows and "
         "requires explicit human-permitted targets; no real external applications were submitted by this build."
