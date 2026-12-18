@@ -1,7 +1,7 @@
 import { config } from '../../config/env.js';
 import { AIFreePolicyError, redact } from './utils.js';
 
-export const SUPPORTED_PROVIDERS = ['gemini', 'openrouter', 'ollama', 'litellm'] as const;
+export const SUPPORTED_PROVIDERS = ['gemini', 'openrouter', 'nvidia', 'ollama', 'litellm'] as const;
 export type ProviderName = (typeof SUPPORTED_PROVIDERS)[number];
 
 export const CANONICAL_TASKS = [
@@ -31,6 +31,7 @@ const DEFAULT_TASK_ROUTES: Record<string, string[]> = {
 const DEFAULT_FREE_MODELS: Record<string, string[]> = {
   gemini: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3.1-flash-lite'],
   openrouter: ['meta/muse-ember-1.1:free', 'nvidia/nemotron-3.5-super-vl:free', 'liquid/lfm-3-1.7b:free', 'z-ai/glm-5.3:free'],
+  nvidia: ['meta/llama-3.1-8b-instruct', 'meta/llama-3.3-70b-instruct', 'mistralai/mistral-nemotron'],
   ollama: [],
   litellm: [],
 };
@@ -67,8 +68,9 @@ export function freeModelsFor(provider: string): string[] {
   switch (provider) {
     case 'gemini': return config.ai.geminiFreeModels.length ? config.ai.geminiFreeModels : DEFAULT_FREE_MODELS.gemini;
     case 'openrouter': return config.ai.openrouterFreeModels.length ? config.ai.openrouterFreeModels : DEFAULT_FREE_MODELS.openrouter;
-    case 'ollama': return config.ai.ollamaModel ? [config.ai.ollamaModel] : [];
-    case 'litellm': return config.ai.taskRoutesJson ? [] : [];
+    case 'nvidia': return config.ai.nvidiaFreeModels.length ? config.ai.nvidiaFreeModels : DEFAULT_FREE_MODELS.nvidia;
+    case 'ollama': return config.ai.ollamaFreeModels;
+    case 'litellm': return config.ai.litellmFreeModels;
     default: return [];
   }
 }
@@ -77,7 +79,8 @@ export function isFreeCandidate(provider: ProviderName, model: string): boolean 
   enforcePaidCeiling();
   if (!freeModelsFor(provider).includes(model)) return false;
   if (provider === 'openrouter') return model.endsWith(':free');
-  if (provider === 'ollama') return config.ai.ollamaEnabled && Boolean(config.ai.ollamaModel);
+  if (provider === 'nvidia') return config.ai.nvidiaEnabled && config.ai.nvidiaFreeTierConfirmed;
+  if (provider === 'ollama') return config.ai.ollamaEnabled;
   if (provider === 'litellm') return config.ai.litellmEnabled;
   return true;
 }
@@ -92,8 +95,9 @@ export function providerConfigured(provider: string): boolean {
   switch (provider) {
     case 'gemini': return Boolean(config.ai.geminiApiKey);
     case 'openrouter': return Boolean(config.ai.openrouterApiKey && config.ai.openrouterEnabled);
-    case 'ollama': return config.ai.ollamaEnabled && Boolean(config.ai.ollamaModel);
-    case 'litellm': return config.ai.litellmEnabled && Boolean(config.ai.litellmMasterKey);
+    case 'nvidia': return Boolean(config.ai.nvidiaApiKey && config.ai.nvidiaEnabled && config.ai.nvidiaFreeTierConfirmed);
+    case 'ollama': return config.ai.ollamaEnabled;
+    case 'litellm': return config.ai.litellmEnabled;
     default: return false;
   }
 }
@@ -155,11 +159,13 @@ export async function verifyOpenRouterModel(model: string): Promise<[boolean, st
   if (!freeModelsFor('openrouter').includes(model)) return [false, 'not in the configured free-model allowlist'];
   const baseUrl = config.ai.openrouterBaseUrl.replace(/\/$/, '');
   const now = Date.now();
-  if (catalogCache && catalogCache.key === baseUrl && now - catalogCache.fetchedAt < 3_600_000) {
+  const ttlMs = Math.max(60, config.ai.openrouterCatalogTtlSeconds) * 1000;
+  if (catalogCache && catalogCache.key === baseUrl && now - catalogCache.fetchedAt < ttlMs) {
     return catalogCache.qualified.has(model) ? [true, 'verified zero-priced :free model'] : [false, catalogCache.error];
   }
   try {
-    const response = await fetch(`${baseUrl}/models`, { signal: AbortSignal.timeout(15_000) });
+    const timeoutMs = Math.max(1, config.ai.openrouterTimeoutSeconds || config.ai.timeoutSeconds) * 1000;
+    const response = await fetch(`${baseUrl}/models`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) return [false, `OpenRouter catalog unavailable (HTTP ${response.status})`];
     const payload = await response.json() as { data?: unknown[] };
     const qualified = new Set<string>();

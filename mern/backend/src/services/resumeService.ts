@@ -230,6 +230,7 @@ function deterministicResumeAssist(payload: { resume_text: string; job_descripti
     analysis_mode: 'deterministic', ai_used: false, model_used: ALGORITHM_VERSION,
     provider_used: 'rule_based',
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, estimated_cost_inr: 0 },
+    caution: 'Review every suggestion. Do not add claims you cannot defend.',
     warning,
   };
 }
@@ -256,7 +257,8 @@ export async function assistResume(payload: { resume_text: string; job_descripti
       keywords_to_add: (Array.isArray(raw.keywords_to_add) ? raw.keywords_to_add : []).map(String).filter((s) => s.trim()),
       formatting_tips: (Array.isArray(raw.formatting_tips) ? raw.formatting_tips : []).map(String).filter((s) => s.trim()),
       analysis_mode: 'ai', ai_used: true, model_used: result.model_used, provider_used: result.provider,
-      usage: { ...result.tokens, estimated_cost_inr: 0 }, warning: '',
+      usage: { ...result.tokens, estimated_cost_inr: 0 },
+      caution: 'Review every suggestion. Do not add claims you cannot defend.', warning: '',
     };
   } catch (error) {
     // Only fall back deterministically on AI errors, not unexpected programming errors.

@@ -147,7 +147,8 @@ Exact setup steps:
 
 - **Branch:** `feature/mern-migration` (independent MERN app under `mern/`; `main` untouched).
 - **Implemented:** Express + TypeScript API, Mongoose models, auth/session/CSRF/rate limits, job discovery/search/saved searches, deterministic matching + free-only AI router (Gemini/OpenRouter/Ollama/LiteLLM), resume workspace, application tracker + CSV, Gmail/Outlook read-only OAuth + sync/classification/review queue, automation + BullMQ workers + execution locks, Socket.IO user-scoped realtime, PostgreSQL→MongoDB migration CLI (read-only dry-run default), Docker/Compose, Render staging blueprint, migration-specific GitHub workflow, React TypeScript frontend port.
-- **Tests (local):** backend 31 Vitest tests passing across 4 files (unit, API, migration, mocked providers), backend typecheck/build passing; frontend 8 Vitest tests passing, ESLint/typecheck/build passing.
+- **Tests (local):** backend 40 Vitest tests passing across 5 files (unit, API, migration, mocked providers, legacy-vs-MERN AI parity), backend typecheck/build passing; frontend 8 Vitest tests passing, ESLint/typecheck/build passing.
+- **AI parity:** legacy prompts, model identifiers, five providers, free-only policy, retries/fallbacks, budgets/quotas, cache and failure messages compared against Python-generated golden fixtures on identical inputs (`docs/mern/AI_PARITY.md`); live provider calls remain a staging gate.
 - **Migration:** tested on synthetic data + in-memory Mongo (idempotency/validation/legacy password rehash). Not run against real legacy PostgreSQL data; production DB untouched.
 - **Staging deployment:** blocked — no Render/MongoDB Atlas/Redis/provider credentials available; see `docs/mern/DEPLOYMENT_AND_STAGING.md`.
 - **Playwright E2E / live provider calls / Redis worker run:** not executed in this environment; clearly listed as limitations in `docs/mern/FEATURE_PARITY.md`.

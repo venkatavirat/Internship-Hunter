@@ -6,7 +6,7 @@
 React + TS (Vite) ──REST /api, /api/v1──► Express + TS ──► MongoDB (Mongoose)
         │                                   │
         └──── Socket.IO (session auth) ◄────┤──► Redis + BullMQ (queues, repeatable schedules)
-                                            ├──► AI providers (free-only router: Gemini/OpenRouter/Ollama/LiteLLM)
+                                            ├──► AI providers (free-only router: Gemini/OpenRouter/NVIDIA/Ollama/LiteLLM)
                                             ├──► Gmail API / Microsoft Graph (read-only OAuth, AES-256-GCM tokens)
                                             └──► Public job feeds (Remotive, Arbeitnow, Jobicy)
 ```
@@ -25,7 +25,7 @@ The MERN stack is completely independent of the legacy FastAPI/PostgreSQL app. N
   - `authService` — PBKDF2-SHA512 password hashing (210,000 iterations) with legacy 200,000-iteration verification + transparent rehash; session tokens stored hashed.
   - `jobService`, `jobSources` — feed fetch/normalize/dedupe, search/filter/pagination, source status, saved searches.
   - `matchingService` — deterministic skill/project/education/location scoring + JD extraction (`computeMatch`, `extractJdDetails`).
-  - `ai/policy`, `ai/service`, `ai/utils` — free-only candidate validation, provider fallback, retries/backoff, daily quotas/circuit breaker, encrypted cache-key hashing, usage events.
+  - `ai/policy`, `ai/providers`, `ai/service`, `ai/utils` — free-only candidate validation, five provider adapters, provider fallback, retries/backoff, daily quotas/circuit breaker, hashed cache keys, usage events. Parity details: `docs/mern/AI_PARITY.md`.
   - `emailClassifier`, `emailService`, `tokenCrypto` — deterministic classification, OAuth state, token encryption/refresh, incremental sync, review queue.
   - `applicationService`, `csvService` — tracker CRUD, normalized-URL dedupe, status history, CSV preview/import.
   - `resumeService` — PDF/DOCX/TXT extraction (PDF via `pdf-parse`, DOCX via `mammoth` with size guard), version diff, PDF/DOCX generation (`pdfkit`, `docx`), AI-assisted tailoring with deterministic fallback.

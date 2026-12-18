@@ -173,10 +173,42 @@ export async function analyzeJob(payload: AnalyzeInput) {
   if (!anyProviderConfigured()) {
     return deterministicResponse({
       jobDescription: jdText, profile, detMatch, jd,
-      warning: 'No free AI provider is configured; showing rule-based analysis grounded in your profile and the job description.',
+      warning: 'No free AI provider is configured; showing rule-based deterministic analysis grounded in your profile.',
     });
   }
-  const user = `JOB DESCRIPTION:\n${jdText}\n\nCANDIDATE PROFILE:\nSkills: ${profile.skills}\nInterests: ${profile.interests}\nEducation: ${profile.education}\nLocation: ${profile.location}\nProjects: ${profile.projects}\nExperience: ${profile.experience}\nCertifications: ${profile.certifications}\nResume:\n${profile.resume_text}\n\nDETERMINISTIC MATCH SCORE: ${detMatch.overall_score}/100 (${detMatch.match_category})`;
+  const user = `JOB DESCRIPTION:
+${jdText}
+
+CANDIDATE RESUME/TEXT:
+${profile.resume_text || '(not provided)'}
+
+CANDIDATE SKILLS:
+${profile.skills || '(not provided)'}
+
+CANDIDATE EDUCATION:
+${profile.education || '(not provided)'}
+
+CANDIDATE PROJECTS:
+${profile.projects || '(not provided)'}
+
+CANDIDATE EXPERIENCE:
+${profile.experience || '(not provided)'}
+
+CANDIDATE CERTIFICATIONS:
+${profile.certifications || '(not provided)'}
+
+CANDIDATE LOCATION PREFERENCE:
+${profile.location || '(not provided)'}
+
+CANDIDATE INTERESTS:
+${profile.interests || '(not provided)'}
+
+DETERMINISTIC GROUNDING SUMMARY:
+- Grounded match score estimate: ${detMatch.overall_score}/100 (${detMatch.match_category})
+- Matched skills observed: ${detMatch.matching_skills.join(', ') || 'none'}
+- Missing required skills observed: ${detMatch.missing_required_skills.join(', ') || 'none'}
+
+Analyze the job and score suitability for this candidate. Stay strictly grounded in the text above; never invent skills or experience, and treat missing fields as unknown.`;
   let aiResult: AIResult;
   try {
     aiResult = await chatJsonWithMeta(ANALYSIS_SYSTEM, user, { task: 'job_description_analysis', validator: validatePayload });
@@ -184,7 +216,7 @@ export async function analyzeJob(payload: AnalyzeInput) {
     if (error instanceof AIServiceError) {
       return deterministicResponse({
         jobDescription: jdText, profile, detMatch, jd,
-        warning: `AI analysis unavailable (${redact(error.message)}); showing rule-based analysis grounded in your profile and the job description.`,
+        warning: `AI analysis unavailable (${redact(error.message)}); showing rule-based deterministic analysis.`,
       });
     }
     throw error;

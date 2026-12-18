@@ -54,7 +54,7 @@ See `mern/backend/.env.example` and `mern/frontend/.env.example` for the complet
 - **Auth/session/CSRF:** `SESSION_COOKIE_NAME`, `SESSION_TTL_DAYS`, `SESSION_COOKIE_SECURE` (`true` in staging/prod), `SESSION_COOKIE_SAMESITE`, `CSRF_COOKIE_NAME`, `CSRF_HEADER_NAME`.
 - **CORS:** `FRONTEND_ORIGINS` (comma separated allowlist), `FRONTEND_ORIGIN`.
 - **Automation:** `AUTOMATION_SECRET` (constant-time compared for scheduled calls).
-- **AI (free-only policy):** `GEMINI_API_KEY`, `GEMINI_FREE_MODELS`, `OPENROUTER_ENABLED/API_KEY/FREE_MODELS`, `OLLAMA_*`, `LITELLM_*`, `AI_*` budget/cache/retry limits, `AI_PAID_USAGE_CEILING_INR=0`.
+- **AI (free-only policy):** `GEMINI_*`, `OPENROUTER_*`, `NVIDIA_*`, `OLLAMA_*`, `LITELLM_*`, `AI_*` routing/budget/cache/retry/circuit limits, `AI_PAID_USAGE_CEILING_INR=0`, `AI_PROMPT_VERSION=2026-12-15-v1`. See [AI parity and preservation](AI_PARITY.md).
 - **Email OAuth (read-only):** `GMAIL_CLIENT_ID/SECRET`, `OUTLOOK_CLIENT_ID/SECRET`, `OUTLOOK_TENANT`, `OAUTH_REDIRECT_BASE`, `EMAIL_TOKEN_ENCRYPTION_KEY`, `EMAIL_SYNC_MAX_MESSAGES`.
 - **Rate limits:** `LOGIN_MAX_FAILURES`, `LOGIN_WINDOW_SECONDS`, `REGISTER_MAX_ATTEMPTS`, `REGISTER_WINDOW_SECONDS`.
 - **Migration CLI only:** `MIGRATION_PG_URL` / `--pg-url`, `MIGRATION_MONGODB_URI` / `--mongo-uri`, `--owner-email`, `--apply`.
@@ -68,13 +68,14 @@ cd mern/backend && npm run typecheck && npm test && npm run build
 cd mern/frontend && npm run lint && npm run typecheck && npm test && npm run build
 ```
 
-Backend tests use an ephemeral in-memory MongoDB (`mongodb-memory-server`) and mocked external providers. Frontend tests use Vitest + Testing Library. Playwright E2E specs exist under `mern/frontend/tests/e2e/` and require a running staging/development stack (`E2E_BASE_URL`, optional `E2E_USER_EMAIL`/`E2E_USER_PASSWORD`); see `docs/mern/DEPLOYMENT_AND_STAGING.md`.
+Backend tests use an ephemeral in-memory MongoDB (`mongodb-memory-server`), mocked external providers, and a legacy-vs-MERN AI regression suite built from golden fixtures (`tests/ai-parity.test.ts`). Frontend tests use Vitest + Testing Library. Playwright E2E specs exist under `mern/frontend/tests/e2e/` and require a running staging/development stack (`E2E_BASE_URL`, optional `E2E_USER_EMAIL`/`E2E_USER_PASSWORD`); see `docs/mern/DEPLOYMENT_AND_STAGING.md`.
 
 ## Related docs
 
 - [Architecture](ARCHITECTURE.md)
 - [MongoDB schema](MONGODB_SCHEMA.md)
 - [REST API](API.md)
+- [AI preservation and regression parity](AI_PARITY.md)
 - [Feature parity checklist](FEATURE_PARITY.md)
 - [Security and performance audit](SECURITY_AND_PERFORMANCE_AUDIT.md)
 - [Migration guide](MIGRATION_GUIDE.md)

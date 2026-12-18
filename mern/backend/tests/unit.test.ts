@@ -86,7 +86,7 @@ describe('deterministic matching (deterministic_v3)', () => {
 
   it('AI explanation can never change deterministic score', () => {
     const base = computeMatch(profile, job);
-    const merged = mergeAiExplanation(base, { explanation: 'AI explanation text', evidence: [{ label: 'Skill', value: 'Python' }] });
+    const merged = mergeAiExplanation(base, { explanation: 'AI explanation text', eligibility_concerns: [], evidence: [{ label: 'Skill', value: 'Python' }] });
     expect(merged.overall_score).toBe(base.overall_score);
     expect(merged.score_breakdown).toEqual(base.score_breakdown);
   });

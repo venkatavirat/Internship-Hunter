@@ -17,7 +17,7 @@ This audit covers `mern/backend` and `mern/frontend`. Findings are based on sour
 | NoSQL injection | All queries build typed filters from validated fields; user strings in regex searches are escaped (`escapeRegex`); no raw `$where` or arbitrary operators from request bodies | `jobService.ts`, `applicationService.ts` |
 | XSS | React escapes rendered content; no `dangerouslySetInnerHTML` introduced; API returns JSON; Helmet sets security headers | Frontend source, `app.ts` |
 | CORS | Explicit allowlist from `FRONTEND_ORIGINS`, credentials enabled only for listed origins | `app.ts` |
-| Logging | Structured request logs exclude cookies/auth headers/body; error handler returns safe messages and logs redacted details (AI utility `redact`) | `app.ts`, `ai/utils.ts` |
+| Logging | Structured request logs exclude cookies/auth headers/body; error handler returns safe messages and logs redacted details (`redact` masks configured provider keys, `AIza...`, `nvapi-...`, `sk-...`, and Bearer tokens; 240-char cap) | `app.ts`, `ai/utils.ts`, `ai-parity.test.ts` |
 | Secrets | Only `.env.example` placeholders in repo; staging secrets via platform env vars/GitHub secrets; no production secrets copied | Repo scan |
 | Socket.IO authorization | Handshake authenticates session cookie → user id; sockets join only their own `user:<id>` room; all emits target that room | `services/realtime.ts`, `server.ts` |
 | Background job authorization | Scheduled endpoints require `X-Automation-Secret` compared with timing-safe equality; user queue actions require ownership | `automation.ts`, `emails.ts` |

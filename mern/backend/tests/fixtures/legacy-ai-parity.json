@@ -1,0 +1,2702 @@
+{
+  "policy": {
+    "canonical_tasks": [
+      "resume_parsing",
+      "job_description_analysis",
+      "job_candidate_matching",
+      "skill_gap_analysis",
+      "resume_tailoring",
+      "cover_letter_generation",
+      "application_answers",
+      "career_assistance"
+    ],
+    "supported_providers": [
+      "gemini",
+      "openrouter",
+      "nvidia",
+      "ollama",
+      "litellm"
+    ],
+    "task_aliases": {
+      "analyze": "job_description_analysis",
+      "job_analysis": "job_description_analysis",
+      "job": "job_description_analysis",
+      "matching": "job_candidate_matching",
+      "match": "job_candidate_matching",
+      "skills": "skill_gap_analysis",
+      "gaps": "skill_gap_analysis",
+      "resume": "resume_tailoring",
+      "tailor": "resume_tailoring",
+      "resume_assist": "resume_tailoring",
+      "cover_letter": "cover_letter_generation",
+      "answers": "application_answers",
+      "career": "career_assistance",
+      "chat": "career_assistance"
+    },
+    "default_task_routes": {
+      "resume_parsing": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "job_description_analysis": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "job_candidate_matching": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/z-ai/glm-5.3:free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      ],
+      "skill_gap_analysis": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/z-ai/glm-5.3:free",
+        "openrouter/meta/muse-ember-1.1:free"
+      ],
+      "resume_tailoring": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "cover_letter_generation": [
+        "openrouter/z-ai/glm-5.3:free",
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free"
+      ],
+      "application_answers": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/liquid/lfm-3-1.7b:free"
+      ],
+      "career_assistance": [
+        "openrouter/z-ai/glm-5.3:free",
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      ]
+    },
+    "default_free_models": {
+      "gemini": [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-3.1-flash-lite"
+      ],
+      "openrouter": [
+        "meta/muse-ember-1.1:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "liquid/lfm-3-1.7b:free",
+        "z-ai/glm-5.3:free"
+      ],
+      "nvidia": [
+        "meta/llama-3.1-8b-instruct",
+        "meta/llama-3.3-70b-instruct",
+        "mistralai/mistral-nemotron"
+      ],
+      "ollama": [],
+      "litellm": []
+    },
+    "free_model_snapshot_default": {
+      "gemini": [
+        "gemini-3.1-flash-lite",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-3.5-flash-lite"
+      ],
+      "openrouter": [
+        "liquid/lfm-3-1.7b:free",
+        "meta/muse-ember-1.1:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "z-ai/glm-5.3:free"
+      ],
+      "nvidia": [
+        "meta/llama-3.1-8b-instruct",
+        "meta/llama-3.3-70b-instruct",
+        "mistralai/mistral-nemotron"
+      ],
+      "ollama": [],
+      "litellm": []
+    },
+    "resolved_routes_default": {
+      "resume_parsing": [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "job_description_analysis": [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "job_candidate_matching": [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/z-ai/glm-5.3:free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      ],
+      "skill_gap_analysis": [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/z-ai/glm-5.3:free",
+        "openrouter/meta/muse-ember-1.1:free"
+      ],
+      "resume_tailoring": [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "cover_letter_generation": [
+        "openrouter/z-ai/glm-5.3:free",
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free"
+      ],
+      "application_answers": [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/liquid/lfm-3-1.7b:free"
+      ],
+      "career_assistance": [
+        "openrouter/z-ai/glm-5.3:free",
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite-preview",
+        "gemini/gemini-3.1-flash-lite",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      ]
+    },
+    "normalized_tasks": {
+      "analyze": "job_description_analysis",
+      "job_analysis": "job_description_analysis",
+      "job": "job_description_analysis",
+      "matching": "job_candidate_matching",
+      "match": "job_candidate_matching",
+      "skills": "skill_gap_analysis",
+      "gaps": "skill_gap_analysis",
+      "resume": "resume_tailoring",
+      "tailor": "resume_tailoring",
+      "resume_assist": "resume_tailoring",
+      "cover_letter": "cover_letter_generation",
+      "answers": "application_answers",
+      "career": "career_assistance",
+      "chat": "career_assistance",
+      "resume_parsing": "resume_parsing",
+      "job_description_analysis": "job_description_analysis",
+      "job_candidate_matching": "job_candidate_matching",
+      "skill_gap_analysis": "skill_gap_analysis",
+      "resume_tailoring": "resume_tailoring",
+      "cover_letter_generation": "cover_letter_generation",
+      "application_answers": "application_answers",
+      "career_assistance": "career_assistance"
+    },
+    "candidate_checks": {
+      "gemini_free": true,
+      "gemini_paid_rejected": false,
+      "openrouter_free": true,
+      "openrouter_no_suffix_rejected": false,
+      "nvidia_disabled_rejected": false,
+      "nvidia_enabled_confirmed": true,
+      "nvidia_enabled_unconfirmed_rejected": false,
+      "ollama_custom_model_enabled": true,
+      "litellm_empty_models_rejected": false,
+      "litellm_listed_model": true
+    },
+    "provider_configured": {
+      "gemini": true,
+      "openrouter": true,
+      "nvidia": true,
+      "ollama": true,
+      "litellm": true
+    },
+    "override_routes": {
+      "resume_parsing": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "job_description_analysis": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "job_candidate_matching": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/z-ai/glm-5.3:free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      ],
+      "skill_gap_analysis": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/z-ai/glm-5.3:free",
+        "openrouter/meta/muse-ember-1.1:free"
+      ],
+      "resume_tailoring": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/z-ai/glm-5.3:free"
+      ],
+      "cover_letter_generation": [
+        "openrouter/z-ai/glm-5.3:free",
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free"
+      ],
+      "application_answers": [
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/meta/muse-ember-1.1:free",
+        "openrouter/liquid/lfm-3-1.7b:free"
+      ],
+      "career_assistance": [
+        "openrouter/z-ai/glm-5.3:free",
+        "gemini/gemini-3.5-flash-lite",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      ]
+    }
+  },
+  "matching": {
+    "input": {
+      "profile": {
+        "name": "Asha Rao",
+        "location": "Pune, India",
+        "skills": "Python, React, SQL, Git",
+        "education": "B.Tech Computer Science, 2027",
+        "interests": "Web development, AI",
+        "projects": "Built a React dashboard with Python FastAPI backend",
+        "experience": "Summer intern at Acme, built REST APIs in Python",
+        "certifications": "AWS Cloud Practitioner",
+        "resume_text": "Asha Rao\nSkills: Python, React, SQL\nEducation: B.Tech Computer Science 2027\nProjects: React dashboard with Python FastAPI"
+      },
+      "job": {
+        "job_id": 101,
+        "title": "Software Engineer Intern",
+        "company": "Example Corp",
+        "location": "Remote, India",
+        "work_mode": "remote",
+        "source": "remotive",
+        "url": "https://example.com/jobs/101",
+        "description": "We are seeking a Software Engineer Intern. Required skills: Python, SQL, Git. Preferred: React, Docker. Build REST APIs and web dashboards. Currently enrolled in a Bachelor's degree program, graduating in 2027.",
+        "required_skills": [
+          "Python",
+          "SQL",
+          "Git"
+        ],
+        "preferred_skills": [
+          "React",
+          "Docker"
+        ],
+        "tags": [
+          "python",
+          "react",
+          "sql"
+        ]
+      }
+    },
+    "compute_match": {
+      "overall_score": 83,
+      "match_category": "strong_match",
+      "score_breakdown": [
+        {
+          "key": "required_technical_skills",
+          "label": "Required technical skills",
+          "weight": 35,
+          "points_earned": 35.0,
+          "points_possible": 35,
+          "status": "evaluated",
+          "notes": [
+            "Matched 3 of 3 explicit/identified required skills."
+          ],
+          "matched": [
+            "Python",
+            "SQL",
+            "Git"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "preferred_skills",
+          "label": "Preferred skills",
+          "weight": 10,
+          "points_earned": 5.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Matched 1 of 2 preferred skills."
+          ],
+          "matched": [
+            "React"
+          ],
+          "missing": [
+            "Docker"
+          ],
+          "concerns": []
+        },
+        {
+          "key": "relevant_projects",
+          "label": "Relevant projects",
+          "weight": 15,
+          "points_earned": 10.0,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "built a react dashboard with python fastapi backend"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "relevant_experience",
+          "label": "Relevant experience",
+          "weight": 15,
+          "points_earned": 10.75,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 experience evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "summer intern at acme, built rest apis in python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "education_compatibility",
+          "label": "Education compatibility",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "The job does not state an explicit education requirement; no education score was inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "internship_eligibility",
+          "label": "Internship eligibility / constraints",
+          "weight": 5,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_candidate_data",
+          "notes": [
+            "Eligibility is not inferred from the saved profile; verify on the original posting."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": [
+            "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+          ]
+        },
+        {
+          "key": "location_work_mode",
+          "label": "Location & work-mode preferences",
+          "weight": 10,
+          "points_earned": 10.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Candidate location overlaps with job location."
+          ],
+          "matched": [
+            "Candidate location overlaps with job location."
+          ],
+          "missing": [],
+          "concerns": []
+        }
+      ],
+      "matching_skills": [
+        "Python",
+        "SQL",
+        "Git",
+        "React"
+      ],
+      "missing_required_skills": [],
+      "missing_preferred_skills": [
+        "Docker"
+      ],
+      "relevant_projects": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "built a react dashboard with python fastapi backend"
+      ],
+      "relevant_experience": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "summer intern at acme, built rest apis in python"
+      ],
+      "eligibility_concerns": [
+        "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+      ],
+      "evidence": [
+        {
+          "type": "skill",
+          "label": "Matched skills",
+          "value": "Python, SQL, Git, React",
+          "source": "candidate_profile_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "built a react dashboard with python fastapi backend",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "summer intern at acme, built rest apis in python",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "gap",
+          "label": "Missing preferred skills",
+          "value": "Docker",
+          "source": "job_preferences_vs_candidate"
+        },
+        {
+          "type": "eligibility",
+          "label": "Eligibility concern",
+          "value": "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.",
+          "source": "job_description"
+        }
+      ],
+      "explanation": "Overall deterministic match score: 83/100 (strong match). Score calculation: 70.75 earned of 85 assessable weighted points, scaled to 100; job components without explicit evidence are excluded, while missing candidate evidence earns no points. Required skills matched 3/3. Missing candidate data limited: Internship eligibility / constraints. Eligibility concerns require manual verification (1). This score is an explainable estimate, not a guarantee of selection.",
+      "confidence": {
+        "label": "high",
+        "overall": 1.0,
+        "profile_completeness": 1.0,
+        "job_completeness": 1.0,
+        "insufficient_candidate_components": [
+          "Internship eligibility / constraints"
+        ],
+        "insufficient_job_components": [
+          "Education compatibility"
+        ]
+      },
+      "method": "deterministic_v3",
+      "weights": {
+        "required_technical_skills": 35,
+        "preferred_skills": 10,
+        "relevant_projects": 15,
+        "relevant_experience": 15,
+        "education_compatibility": 10,
+        "internship_eligibility": 5,
+        "location_work_mode": 10
+      },
+      "insufficient_data": {
+        "candidate": [
+          "Internship eligibility / constraints"
+        ],
+        "job": [
+          "Education compatibility"
+        ]
+      },
+      "ai_used": false,
+      "ai_provider": "",
+      "ai_model": ""
+    },
+    "extract_jd_details": {
+      "role_title": "",
+      "seniority": "intern",
+      "required_skills": [
+        "git",
+        "sql",
+        "python"
+      ],
+      "preferred_skills": [
+        "docker",
+        "react"
+      ],
+      "responsibilities": [],
+      "keywords": [
+        "git",
+        "sql",
+        "python",
+        "docker",
+        "react",
+        "rest",
+        "apis"
+      ],
+      "summary": "Explicitly listed required skills: git, sql, python. Preferred skills mentioned: docker, react."
+    },
+    "profile_fingerprint": "c2d1ddac3e6ae14a326c0726d96c857d90c29af3e0da2e4552f0ef0a1df0b9f8",
+    "job_fingerprint": "ef598b4526ddf4bdc64a7e55be1c986f2e6d581a4675c25f9ee76005a431cad4",
+    "merge_ai_explanation": {
+      "overall_score": 83,
+      "match_category": "strong_match",
+      "score_breakdown": [
+        {
+          "key": "required_technical_skills",
+          "label": "Required technical skills",
+          "weight": 35,
+          "points_earned": 35.0,
+          "points_possible": 35,
+          "status": "evaluated",
+          "notes": [
+            "Matched 3 of 3 explicit/identified required skills."
+          ],
+          "matched": [
+            "Python",
+            "SQL",
+            "Git"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "preferred_skills",
+          "label": "Preferred skills",
+          "weight": 10,
+          "points_earned": 5.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Matched 1 of 2 preferred skills."
+          ],
+          "matched": [
+            "React"
+          ],
+          "missing": [
+            "Docker"
+          ],
+          "concerns": []
+        },
+        {
+          "key": "relevant_projects",
+          "label": "Relevant projects",
+          "weight": 15,
+          "points_earned": 10.0,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "built a react dashboard with python fastapi backend"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "relevant_experience",
+          "label": "Relevant experience",
+          "weight": 15,
+          "points_earned": 10.75,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 experience evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "summer intern at acme, built rest apis in python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "education_compatibility",
+          "label": "Education compatibility",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "The job does not state an explicit education requirement; no education score was inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "internship_eligibility",
+          "label": "Internship eligibility / constraints",
+          "weight": 5,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_candidate_data",
+          "notes": [
+            "Eligibility is not inferred from the saved profile; verify on the original posting."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": [
+            "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+          ]
+        },
+        {
+          "key": "location_work_mode",
+          "label": "Location & work-mode preferences",
+          "weight": 10,
+          "points_earned": 10.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Candidate location overlaps with job location."
+          ],
+          "matched": [
+            "Candidate location overlaps with job location."
+          ],
+          "missing": [],
+          "concerns": []
+        }
+      ],
+      "matching_skills": [
+        "Python",
+        "SQL",
+        "Git",
+        "React"
+      ],
+      "missing_required_skills": [],
+      "missing_preferred_skills": [
+        "Docker"
+      ],
+      "relevant_projects": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "built a react dashboard with python fastapi backend"
+      ],
+      "relevant_experience": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "summer intern at acme, built rest apis in python"
+      ],
+      "eligibility_concerns": [
+        "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+      ],
+      "evidence": [
+        {
+          "type": "skill",
+          "label": "Matched skills",
+          "value": "Python, SQL, Git, React",
+          "source": "candidate_profile_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "built a react dashboard with python fastapi backend",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "summer intern at acme, built rest apis in python",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "gap",
+          "label": "Missing preferred skills",
+          "value": "Docker",
+          "source": "job_preferences_vs_candidate"
+        },
+        {
+          "type": "eligibility",
+          "label": "Eligibility concern",
+          "value": "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.",
+          "source": "job_description"
+        },
+        {
+          "type": "ai_note",
+          "label": "Python project",
+          "value": "Built REST APIs in Python",
+          "source": "ai_explanation_non_authoritative"
+        }
+      ],
+      "explanation": "Overall deterministic match score: 83/100 (strong match). Score calculation: 70.75 earned of 85 assessable weighted points, scaled to 100; job components without explicit evidence are excluded, while missing candidate evidence earns no points. Required skills matched 3/3. Missing candidate data limited: Internship eligibility / constraints. Eligibility concerns require manual verification (1). This score is an explainable estimate, not a guarantee of selection. AI context: Strong alignment with core requirements. Focus on the React dashboard.",
+      "confidence": {
+        "label": "high",
+        "overall": 1.0,
+        "profile_completeness": 1.0,
+        "job_completeness": 1.0,
+        "insufficient_candidate_components": [
+          "Internship eligibility / constraints"
+        ],
+        "insufficient_job_components": [
+          "Education compatibility"
+        ]
+      },
+      "method": "deterministic_v3",
+      "weights": {
+        "required_technical_skills": 35,
+        "preferred_skills": 10,
+        "relevant_projects": 15,
+        "relevant_experience": 15,
+        "education_compatibility": 10,
+        "internship_eligibility": 5,
+        "location_work_mode": 10
+      },
+      "insufficient_data": {
+        "candidate": [
+          "Internship eligibility / constraints"
+        ],
+        "job": [
+          "Education compatibility"
+        ]
+      },
+      "ai_used": true,
+      "ai_provider": "",
+      "ai_model": ""
+    },
+    "deterministic_match_system": "You are assisting an internship matching engine.\nReturn ONLY JSON. Do not invent candidate qualifications or job requirements.\nYou may ONLY:\n- rewrite explanation clearly based on provided evidence\n- suggest eligibility concerns phrased as \"Verify...\" when evidence is uncertain\n- add short non-authoritative evidence notes\nYou MUST NOT change scores, categories, weights, matched/missing skills, or claim facts not present.\nSchema:\n{\n  \"explanation\": \"string\",\n  \"eligibility_concerns\": [\"string\"],\n  \"evidence\": [{\"label\":\"string\",\"value\":\"string\"}]\n}"
+  },
+  "analysis": {
+    "input": {
+      "job_description": "Software Engineer Intern at Example Corp (Remote). Required skills: Python, SQL, Git. Preferred: React, Docker. Responsibilities: Build REST APIs and React dashboards. Currently pursuing B.Tech Computer Science, graduating 2027.",
+      "name": "Asha Rao",
+      "location": "Pune, India",
+      "skills": "Python, React, SQL, Git",
+      "education": "B.Tech Computer Science, 2027",
+      "interests": "Web development, AI",
+      "projects": "Built a React dashboard with Python FastAPI backend",
+      "experience": "Summer intern at Acme, built REST APIs in Python",
+      "certifications": "AWS Cloud Practitioner",
+      "resume_text": "Asha Rao\nSkills: Python, React, SQL\nEducation: B.Tech Computer Science 2027\nProjects: React dashboard with Python FastAPI"
+    },
+    "system": "You are an assistant that analyzes internship/job descriptions against a candidate profile.\nReturn ONLY a JSON object. No markdown, no extra text.\nBe honest and specific. Do not invent candidate skills, projects, degrees, or experience.\nTreat missing candidate or job details as unknown rather than assuming a mismatch.\nDistinguish required skills from preferred skills.\nUse this exact schema:\n{\n  \"analysis\": {\n    \"role_title\": \"string\",\n    \"seniority\": \"intern|junior|mid|senior|unknown\",\n    \"required_skills\": [\"string\"],\n    \"preferred_skills\": [\"string\"],\n    \"responsibilities\": [\"string\"],\n    \"keywords\": [\"string\"],\n    \"summary\": \"string\"\n  },\n  \"suitability\": {\n    \"score\": 0-100 integer,\n    \"verdict\": \"strong match|good match|partial match|weak match|insufficient data\",\n    \"strengths\": [\"string\"],\n    \"gaps\": [\"string\"],\n    \"recommendations\": [\"string\"],\n    \"skill_gap_analysis\": [{\"skill\": \"string\", \"status\": \"matched|missing|partial\", \"suggestion\": \"string\"}]\n  }\n}",
+    "deterministic_output": {
+      "analysis": {
+        "role_title": "",
+        "seniority": "intern",
+        "required_skills": [
+          "git",
+          "sql",
+          "python"
+        ],
+        "preferred_skills": [
+          "docker",
+          "react"
+        ],
+        "responsibilities": [],
+        "keywords": [
+          "git",
+          "sql",
+          "python",
+          "docker",
+          "react",
+          "rest",
+          "apis"
+        ],
+        "summary": "Explicitly listed required skills: git, sql, python. Preferred skills mentioned: docker, react."
+      },
+      "suitability": {
+        "score": 81,
+        "verdict": "strong match",
+        "strengths": [
+          "Matched skills found in your profile/resume: git, sql, python, react.",
+          "Aligned project evidence: asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "Aligned experience evidence: asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi"
+        ],
+        "gaps": [
+          "Missing preferred skills: docker."
+        ],
+        "recommendations": [
+          "Consider highlighting any familiarity with preferred skills (docker) if applicable."
+        ],
+        "skill_gap_analysis": [
+          {
+            "skill": "git",
+            "status": "matched",
+            "suggestion": "Required skill evidenced in your profile/resume."
+          },
+          {
+            "skill": "sql",
+            "status": "matched",
+            "suggestion": "Required skill evidenced in your profile/resume."
+          },
+          {
+            "skill": "python",
+            "status": "matched",
+            "suggestion": "Required skill evidenced in your profile/resume."
+          },
+          {
+            "skill": "docker",
+            "status": "missing",
+            "suggestion": "Preferred/nice-to-have skill not detected in your profile or resume."
+          },
+          {
+            "skill": "react",
+            "status": "matched",
+            "suggestion": "Preferred skill evidenced in your profile/resume."
+          }
+        ]
+      },
+      "analysis_mode": "deterministic",
+      "ai_used": false,
+      "confidence_label": "high",
+      "score_breakdown": [
+        {
+          "key": "required_technical_skills",
+          "label": "Required technical skills",
+          "weight": 35,
+          "points_earned": 35.0,
+          "points_possible": 35,
+          "status": "evaluated",
+          "notes": [
+            "Matched 3 of 3 explicit/identified required skills."
+          ],
+          "matched": [
+            "git",
+            "sql",
+            "python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "preferred_skills",
+          "label": "Preferred skills",
+          "weight": 10,
+          "points_earned": 5.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Matched 1 of 2 preferred skills."
+          ],
+          "matched": [
+            "react"
+          ],
+          "missing": [
+            "docker"
+          ],
+          "concerns": []
+        },
+        {
+          "key": "relevant_projects",
+          "label": "Relevant projects",
+          "weight": 15,
+          "points_earned": 10.0,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "built a react dashboard with python fastapi backend"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "relevant_experience",
+          "label": "Relevant experience",
+          "weight": 15,
+          "points_earned": 10.75,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 experience evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "summer intern at acme, built rest apis in python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "education_compatibility",
+          "label": "Education compatibility",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "The job does not state an explicit education requirement; no education score was inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "internship_eligibility",
+          "label": "Internship eligibility / constraints",
+          "weight": 5,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "not_stated",
+          "notes": [
+            "No explicit eligibility constraints were detected; no eligibility points were inferred. Verify the original posting."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "location_work_mode",
+          "label": "Location & work-mode preferences",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "Candidate preference or comparable job location/work mode is missing; no compatibility points were inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        }
+      ],
+      "relevant_projects": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "built a react dashboard with python fastapi backend"
+      ],
+      "relevant_experience": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "summer intern at acme, built rest apis in python"
+      ],
+      "eligibility_concerns": [],
+      "model_used": "deterministic_v3",
+      "provider_used": "rule_based",
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_inr": 0.0
+      },
+      "warning": "No free AI provider is configured; showing rule-based deterministic analysis grounded in your profile."
+    },
+    "ai": {
+      "prompt": {
+        "system": "You are an assistant that analyzes internship/job descriptions against a candidate profile.\nReturn ONLY a JSON object. No markdown, no extra text.\nBe honest and specific. Do not invent candidate skills, projects, degrees, or experience.\nTreat missing candidate or job details as unknown rather than assuming a mismatch.\nDistinguish required skills from preferred skills.\nUse this exact schema:\n{\n  \"analysis\": {\n    \"role_title\": \"string\",\n    \"seniority\": \"intern|junior|mid|senior|unknown\",\n    \"required_skills\": [\"string\"],\n    \"preferred_skills\": [\"string\"],\n    \"responsibilities\": [\"string\"],\n    \"keywords\": [\"string\"],\n    \"summary\": \"string\"\n  },\n  \"suitability\": {\n    \"score\": 0-100 integer,\n    \"verdict\": \"strong match|good match|partial match|weak match|insufficient data\",\n    \"strengths\": [\"string\"],\n    \"gaps\": [\"string\"],\n    \"recommendations\": [\"string\"],\n    \"skill_gap_analysis\": [{\"skill\": \"string\", \"status\": \"matched|missing|partial\", \"suggestion\": \"string\"}]\n  }\n}",
+        "user": "JOB DESCRIPTION:\nSoftware Engineer Intern at Example Corp (Remote). Required skills: Python, SQL, Git. Preferred: React, Docker. Responsibilities: Build REST APIs and React dashboards. Currently pursuing B.Tech Computer Science, graduating 2027.\n\nCANDIDATE RESUME/TEXT:\nAsha Rao\nSkills: Python, React, SQL\nEducation: B.Tech Computer Science 2027\nProjects: React dashboard with Python FastAPI\n\nCANDIDATE SKILLS:\nPython, React, SQL, Git\n\nCANDIDATE EDUCATION:\nB.Tech Computer Science, 2027\n\nCANDIDATE PROJECTS:\nBuilt a React dashboard with Python FastAPI backend\n\nCANDIDATE EXPERIENCE:\nSummer intern at Acme, built REST APIs in Python\n\nCANDIDATE CERTIFICATIONS:\nAWS Cloud Practitioner\n\nCANDIDATE LOCATION PREFERENCE:\nPune, India\n\nCANDIDATE INTERESTS:\nWeb development, AI\n\nDETERMINISTIC GROUNDING SUMMARY:\n- Grounded match score estimate: 81/100 (strong_match)\n- Matched skills observed: git, sql, python, react\n- Missing required skills observed: none\n\nAnalyze the job and score suitability for this candidate. Stay strictly grounded in the text above; never invent skills or experience, and treat missing fields as unknown.",
+        "task": "job_description_analysis"
+      },
+      "response": {
+        "analysis": {
+          "role_title": "Software Engineer Intern",
+          "seniority": "intern",
+          "required_skills": [
+            "Python",
+            "SQL",
+            "Git",
+            "python"
+          ],
+          "preferred_skills": [
+            "React",
+            "Docker",
+            "SQL"
+          ],
+          "responsibilities": [
+            "Build REST APIs",
+            "Build REST APIs",
+            "Create dashboards"
+          ],
+          "keywords": [
+            "Python",
+            "SQL"
+          ],
+          "summary": "Intern role focused on Python APIs."
+        },
+        "suitability": {
+          "score": 84.4,
+          "verdict": "good match",
+          "strengths": [
+            "Python",
+            "SQL",
+            "Python"
+          ],
+          "gaps": [
+            "Docker"
+          ],
+          "recommendations": [
+            "Showcase projects"
+          ],
+          "skill_gap_analysis": [
+            {
+              "skill": "Python",
+              "status": "matched",
+              "suggestion": "Evidenced"
+            },
+            {
+              "skill": "Docker",
+              "status": "missing",
+              "suggestion": "Learn basics"
+            },
+            {
+              "skill": "python",
+              "status": "matched",
+              "suggestion": "Duplicate"
+            }
+          ]
+        }
+      },
+      "output": {
+        "analysis": {
+          "role_title": "Software Engineer Intern",
+          "seniority": "intern",
+          "required_skills": [
+            "Python",
+            "SQL",
+            "Git"
+          ],
+          "preferred_skills": [
+            "React",
+            "Docker"
+          ],
+          "responsibilities": [
+            "Build REST APIs",
+            "Create dashboards"
+          ],
+          "keywords": [
+            "Python",
+            "SQL"
+          ],
+          "summary": "Intern role focused on Python APIs."
+        },
+        "suitability": {
+          "score": 84,
+          "verdict": "good match",
+          "strengths": [
+            "Python",
+            "SQL"
+          ],
+          "gaps": [
+            "Docker"
+          ],
+          "recommendations": [
+            "Showcase projects"
+          ],
+          "skill_gap_analysis": [
+            {
+              "skill": "Python",
+              "status": "matched",
+              "suggestion": "Evidenced"
+            },
+            {
+              "skill": "Docker",
+              "status": "missing",
+              "suggestion": "Learn basics"
+            }
+          ]
+        },
+        "analysis_mode": "ai",
+        "ai_used": true,
+        "confidence_label": "high",
+        "score_breakdown": [
+          {
+            "key": "required_technical_skills",
+            "label": "Required technical skills",
+            "weight": 35,
+            "points_earned": 35.0,
+            "points_possible": 35,
+            "status": "evaluated",
+            "notes": [
+              "Matched 3 of 3 explicit/identified required skills."
+            ],
+            "matched": [
+              "git",
+              "sql",
+              "python"
+            ],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "preferred_skills",
+            "label": "Preferred skills",
+            "weight": 10,
+            "points_earned": 5.0,
+            "points_possible": 10,
+            "status": "evaluated",
+            "notes": [
+              "Matched 1 of 2 preferred skills."
+            ],
+            "matched": [
+              "react"
+            ],
+            "missing": [
+              "docker"
+            ],
+            "concerns": []
+          },
+          {
+            "key": "relevant_projects",
+            "label": "Relevant projects",
+            "weight": 15,
+            "points_earned": 10.0,
+            "points_possible": 15,
+            "status": "evaluated",
+            "notes": [
+              "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+            ],
+            "matched": [
+              "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+              "built a react dashboard with python fastapi backend"
+            ],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "relevant_experience",
+            "label": "Relevant experience",
+            "weight": 15,
+            "points_earned": 10.75,
+            "points_possible": 15,
+            "status": "evaluated",
+            "notes": [
+              "Found 2 experience evidence line(s) aligned to role keywords."
+            ],
+            "matched": [
+              "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+              "summer intern at acme, built rest apis in python"
+            ],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "education_compatibility",
+            "label": "Education compatibility",
+            "weight": 10,
+            "points_earned": 0,
+            "points_possible": 0,
+            "status": "insufficient_job_data",
+            "notes": [
+              "The job does not state an explicit education requirement; no education score was inferred."
+            ],
+            "matched": [],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "internship_eligibility",
+            "label": "Internship eligibility / constraints",
+            "weight": 5,
+            "points_earned": 0,
+            "points_possible": 0,
+            "status": "not_stated",
+            "notes": [
+              "No explicit eligibility constraints were detected; no eligibility points were inferred. Verify the original posting."
+            ],
+            "matched": [],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "location_work_mode",
+            "label": "Location & work-mode preferences",
+            "weight": 10,
+            "points_earned": 0,
+            "points_possible": 0,
+            "status": "insufficient_job_data",
+            "notes": [
+              "Candidate preference or comparable job location/work mode is missing; no compatibility points were inferred."
+            ],
+            "matched": [],
+            "missing": [],
+            "concerns": []
+          }
+        ],
+        "relevant_projects": [
+          "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "built a react dashboard with python fastapi backend"
+        ],
+        "relevant_experience": [
+          "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "summer intern at acme, built rest apis in python"
+        ],
+        "eligibility_concerns": [],
+        "model_used": "gemini/gemini-3.5-flash-lite(direct)",
+        "provider_used": "gemini",
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 8,
+          "total_tokens": 20,
+          "estimated_cost_inr": 0.0
+        },
+        "warning": ""
+      }
+    },
+    "ai_error_output": {
+      "analysis": {
+        "role_title": "",
+        "seniority": "intern",
+        "required_skills": [
+          "git",
+          "sql",
+          "python"
+        ],
+        "preferred_skills": [
+          "docker",
+          "react"
+        ],
+        "responsibilities": [],
+        "keywords": [
+          "git",
+          "sql",
+          "python",
+          "docker",
+          "react",
+          "rest",
+          "apis"
+        ],
+        "summary": "Explicitly listed required skills: git, sql, python. Preferred skills mentioned: docker, react."
+      },
+      "suitability": {
+        "score": 81,
+        "verdict": "strong match",
+        "strengths": [
+          "Matched skills found in your profile/resume: git, sql, python, react.",
+          "Aligned project evidence: asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "Aligned experience evidence: asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi"
+        ],
+        "gaps": [
+          "Missing preferred skills: docker."
+        ],
+        "recommendations": [
+          "Consider highlighting any familiarity with preferred skills (docker) if applicable."
+        ],
+        "skill_gap_analysis": [
+          {
+            "skill": "git",
+            "status": "matched",
+            "suggestion": "Required skill evidenced in your profile/resume."
+          },
+          {
+            "skill": "sql",
+            "status": "matched",
+            "suggestion": "Required skill evidenced in your profile/resume."
+          },
+          {
+            "skill": "python",
+            "status": "matched",
+            "suggestion": "Required skill evidenced in your profile/resume."
+          },
+          {
+            "skill": "docker",
+            "status": "missing",
+            "suggestion": "Preferred/nice-to-have skill not detected in your profile or resume."
+          },
+          {
+            "skill": "react",
+            "status": "matched",
+            "suggestion": "Preferred skill evidenced in your profile/resume."
+          }
+        ]
+      },
+      "analysis_mode": "deterministic",
+      "ai_used": false,
+      "confidence_label": "high",
+      "score_breakdown": [
+        {
+          "key": "required_technical_skills",
+          "label": "Required technical skills",
+          "weight": 35,
+          "points_earned": 35.0,
+          "points_possible": 35,
+          "status": "evaluated",
+          "notes": [
+            "Matched 3 of 3 explicit/identified required skills."
+          ],
+          "matched": [
+            "git",
+            "sql",
+            "python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "preferred_skills",
+          "label": "Preferred skills",
+          "weight": 10,
+          "points_earned": 5.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Matched 1 of 2 preferred skills."
+          ],
+          "matched": [
+            "react"
+          ],
+          "missing": [
+            "docker"
+          ],
+          "concerns": []
+        },
+        {
+          "key": "relevant_projects",
+          "label": "Relevant projects",
+          "weight": 15,
+          "points_earned": 10.0,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "built a react dashboard with python fastapi backend"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "relevant_experience",
+          "label": "Relevant experience",
+          "weight": 15,
+          "points_earned": 10.75,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 experience evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "summer intern at acme, built rest apis in python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "education_compatibility",
+          "label": "Education compatibility",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "The job does not state an explicit education requirement; no education score was inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "internship_eligibility",
+          "label": "Internship eligibility / constraints",
+          "weight": 5,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "not_stated",
+          "notes": [
+            "No explicit eligibility constraints were detected; no eligibility points were inferred. Verify the original posting."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "location_work_mode",
+          "label": "Location & work-mode preferences",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "Candidate preference or comparable job location/work mode is missing; no compatibility points were inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        }
+      ],
+      "relevant_projects": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "built a react dashboard with python fastapi backend"
+      ],
+      "relevant_experience": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "summer intern at acme, built rest apis in python"
+      ],
+      "eligibility_concerns": [],
+      "model_used": "deterministic_v3",
+      "provider_used": "rule_based",
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_inr": 0.0
+      },
+      "warning": "AI analysis unavailable (Gemini (gemini-3.5-flash-lite) error (500): HTTP 500); showing rule-based deterministic analysis."
+    }
+  },
+  "resume": {
+    "input": {
+      "job_description": "Software Engineer Intern at Example Corp (Remote). Required skills: Python, SQL, Git. Preferred: React, Docker. Responsibilities: Build REST APIs and React dashboards. Currently pursuing B.Tech Computer Science, graduating 2027.",
+      "resume_text": "Asha Rao\nEmail: asha@example.com\nSkills: Python, React, SQL, Git\nEducation: B.Tech Computer Science, 2027\nProjects: Built a React dashboard with Python FastAPI backend\nExperience: Summer intern at Acme, built REST APIs in Python",
+      "target_role": "Software Engineer Intern"
+    },
+    "system": "You are a resume assistant for internship applications.\nReturn ONLY a JSON object. No markdown.\nBe truthful: never invent experience, degrees, metrics, employers, or technologies the candidate did not provide.\nOnly rephrase or emphasize existing content and suggest gaps as TODOs.\nSchema:\n{\n  \"tailored_summary\": \"string\",\n  \"suggested_bullets\": [\"string\"],\n  \"keywords_to_add\": [\"string\"],\n  \"formatting_tips\": [\"string\"]\n}",
+    "deterministic_output": {
+      "tailored_summary": "Candidate targeting Software Engineer Intern with demonstrated experience in git, sql, python, react evidenced in the provided resume.",
+      "suggested_bullets": [
+        "Emphasize verified experience: asha rao email: asha@example.com skills: python, react, sql, git education: b.tech computer science, 2027 projects: built a react dashboard with python fastapi backend experience: "
+      ],
+      "keywords_to_add": [
+        "docker"
+      ],
+      "formatting_tips": [
+        "Keep the resume to 1 page for internship applications with clear Education, Skills, Projects, and Experience headings.",
+        "Only add keywords from 'Keywords to add' if you have verifiable coursework, project, or work evidence for them."
+      ],
+      "analysis_mode": "deterministic",
+      "ai_used": false,
+      "model_used": "deterministic_v3",
+      "provider_used": "rule_based",
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_inr": 0.0
+      },
+      "caution": "Review every suggestion. Do not add claims you cannot defend.",
+      "warning": "No free AI provider is configured; showing rule-based resume tailoring suggestions grounded in your resume."
+    },
+    "ai": {
+      "prompt": {
+        "system": "You are a resume assistant for internship applications.\nReturn ONLY a JSON object. No markdown.\nBe truthful: never invent experience, degrees, metrics, employers, or technologies the candidate did not provide.\nOnly rephrase or emphasize existing content and suggest gaps as TODOs.\nSchema:\n{\n  \"tailored_summary\": \"string\",\n  \"suggested_bullets\": [\"string\"],\n  \"keywords_to_add\": [\"string\"],\n  \"formatting_tips\": [\"string\"]\n}",
+        "user": "TARGET ROLE:\nSoftware Engineer Intern\n\nJOB DESCRIPTION:\nSoftware Engineer Intern at Example Corp (Remote). Required skills: Python, SQL, Git. Preferred: React, Docker. Responsibilities: Build REST APIs and React dashboards. Currently pursuing B.Tech Computer Science, graduating 2027.\n\nCANDIDATE RESUME:\nAsha Rao\nEmail: asha@example.com\nSkills: Python, React, SQL, Git\nEducation: B.Tech Computer Science, 2027\nProjects: Built a React dashboard with Python FastAPI backend\nExperience: Summer intern at Acme, built REST APIs in Python\n\nProduce tailored, truthful resume assistance. If the resume lacks evidence for a requirement, suggest how to frame existing related experience or mark it as a gap/TODO; do not fabricate.",
+        "task": "resume_tailoring"
+      },
+      "response": {
+        "tailored_summary": "Asha Rao targeting Software Engineer Intern with Python and SQL evidence.",
+        "suggested_bullets": [
+          "Built REST APIs in Python",
+          "Created React dashboard"
+        ],
+        "keywords_to_add": [
+          "Docker"
+        ],
+        "formatting_tips": [
+          "Keep to one page"
+        ]
+      },
+      "output": {
+        "tailored_summary": "Asha Rao targeting Software Engineer Intern with Python and SQL evidence.",
+        "suggested_bullets": [
+          "Built REST APIs in Python",
+          "Created React dashboard"
+        ],
+        "keywords_to_add": [
+          "Docker"
+        ],
+        "formatting_tips": [
+          "Keep to one page"
+        ],
+        "analysis_mode": "ai",
+        "ai_used": true,
+        "model_used": "gemini/gemini-3.5-flash-lite(direct)",
+        "provider_used": "gemini",
+        "usage": {
+          "prompt_tokens": 12,
+          "completion_tokens": 8,
+          "total_tokens": 20,
+          "estimated_cost_inr": 0.0
+        },
+        "caution": "Review every suggestion. Do not add claims you cannot defend.",
+        "warning": ""
+      }
+    },
+    "ai_error_output": {
+      "tailored_summary": "Candidate targeting Software Engineer Intern with demonstrated experience in git, sql, python, react evidenced in the provided resume.",
+      "suggested_bullets": [
+        "Emphasize verified experience: asha rao email: asha@example.com skills: python, react, sql, git education: b.tech computer science, 2027 projects: built a react dashboard with python fastapi backend experience: "
+      ],
+      "keywords_to_add": [
+        "docker"
+      ],
+      "formatting_tips": [
+        "Keep the resume to 1 page for internship applications with clear Education, Skills, Projects, and Experience headings.",
+        "Only add keywords from 'Keywords to add' if you have verifiable coursework, project, or work evidence for them."
+      ],
+      "analysis_mode": "deterministic",
+      "ai_used": false,
+      "model_used": "deterministic_v3",
+      "provider_used": "rule_based",
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost_inr": 0.0
+      },
+      "caution": "Review every suggestion. Do not add claims you cannot defend.",
+      "warning": "AI resume assistant unavailable (Gemini (gemini-3.5-flash-lite) error (500): HTTP 500); showing rule-based suggestions grounded in your resume."
+    }
+  },
+  "match_ai": {
+    "no_provider_output": {
+      "overall_score": 83,
+      "match_category": "strong_match",
+      "score_breakdown": [
+        {
+          "key": "required_technical_skills",
+          "label": "Required technical skills",
+          "weight": 35,
+          "points_earned": 35.0,
+          "points_possible": 35,
+          "status": "evaluated",
+          "notes": [
+            "Matched 3 of 3 explicit/identified required skills."
+          ],
+          "matched": [
+            "Python",
+            "SQL",
+            "Git"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "preferred_skills",
+          "label": "Preferred skills",
+          "weight": 10,
+          "points_earned": 5.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Matched 1 of 2 preferred skills."
+          ],
+          "matched": [
+            "React"
+          ],
+          "missing": [
+            "Docker"
+          ],
+          "concerns": []
+        },
+        {
+          "key": "relevant_projects",
+          "label": "Relevant projects",
+          "weight": 15,
+          "points_earned": 10.0,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "built a react dashboard with python fastapi backend"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "relevant_experience",
+          "label": "Relevant experience",
+          "weight": 15,
+          "points_earned": 10.75,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 experience evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "summer intern at acme, built rest apis in python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "education_compatibility",
+          "label": "Education compatibility",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "The job does not state an explicit education requirement; no education score was inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "internship_eligibility",
+          "label": "Internship eligibility / constraints",
+          "weight": 5,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_candidate_data",
+          "notes": [
+            "Eligibility is not inferred from the saved profile; verify on the original posting."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": [
+            "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+          ]
+        },
+        {
+          "key": "location_work_mode",
+          "label": "Location & work-mode preferences",
+          "weight": 10,
+          "points_earned": 10.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Candidate location overlaps with job location."
+          ],
+          "matched": [
+            "Candidate location overlaps with job location."
+          ],
+          "missing": [],
+          "concerns": []
+        }
+      ],
+      "matching_skills": [
+        "Python",
+        "SQL",
+        "Git",
+        "React"
+      ],
+      "missing_required_skills": [],
+      "missing_preferred_skills": [
+        "Docker"
+      ],
+      "relevant_projects": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "built a react dashboard with python fastapi backend"
+      ],
+      "relevant_experience": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "summer intern at acme, built rest apis in python"
+      ],
+      "eligibility_concerns": [
+        "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+      ],
+      "evidence": [
+        {
+          "type": "skill",
+          "label": "Matched skills",
+          "value": "Python, SQL, Git, React",
+          "source": "candidate_profile_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "built a react dashboard with python fastapi backend",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "summer intern at acme, built rest apis in python",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "gap",
+          "label": "Missing preferred skills",
+          "value": "Docker",
+          "source": "job_preferences_vs_candidate"
+        },
+        {
+          "type": "eligibility",
+          "label": "Eligibility concern",
+          "value": "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.",
+          "source": "job_description"
+        }
+      ],
+      "explanation": "Overall deterministic match score: 83/100 (strong match). Score calculation: 70.75 earned of 85 assessable weighted points, scaled to 100; job components without explicit evidence are excluded, while missing candidate evidence earns no points. Required skills matched 3/3. Missing candidate data limited: Internship eligibility / constraints. Eligibility concerns require manual verification (1). This score is an explainable estimate, not a guarantee of selection.",
+      "confidence": {
+        "label": "high",
+        "overall": 1.0,
+        "profile_completeness": 1.0,
+        "job_completeness": 1.0,
+        "insufficient_candidate_components": [
+          "Internship eligibility / constraints"
+        ],
+        "insufficient_job_components": [
+          "Education compatibility"
+        ]
+      },
+      "method": "deterministic_v3",
+      "weights": {
+        "required_technical_skills": 35,
+        "preferred_skills": 10,
+        "relevant_projects": 15,
+        "relevant_experience": 15,
+        "education_compatibility": 10,
+        "internship_eligibility": 5,
+        "location_work_mode": 10
+      },
+      "insufficient_data": {
+        "candidate": [
+          "Internship eligibility / constraints"
+        ],
+        "job": [
+          "Education compatibility"
+        ]
+      },
+      "ai_used": false,
+      "ai_provider": "",
+      "ai_model": "",
+      "ai_status": "not_configured",
+      "ai_note": "Deterministic score shown. No free AI provider configured for explanation enhancement."
+    },
+    "ai": {
+      "prompt": {
+        "system": "You are assisting an internship matching engine.\nReturn ONLY JSON. Do not invent candidate qualifications or job requirements.\nYou may ONLY:\n- rewrite explanation clearly based on provided evidence\n- suggest eligibility concerns phrased as \"Verify...\" when evidence is uncertain\n- add short non-authoritative evidence notes\nYou MUST NOT change scores, categories, weights, matched/missing skills, or claim facts not present.\nSchema:\n{\n  \"explanation\": \"string\",\n  \"eligibility_concerns\": [\"string\"],\n  \"evidence\": [{\"label\":\"string\",\"value\":\"string\"}]\n}",
+        "user": "{\"deterministic_result\": {\"overall_score\": 83, \"match_category\": \"strong_match\", \"matching_skills\": [\"Python\", \"SQL\", \"Git\", \"React\"], \"missing_required_skills\": [], \"missing_preferred_skills\": [\"Docker\"], \"relevant_projects\": [\"asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi\", \"built a react dashboard with python fastapi backend\"], \"relevant_experience\": [\"asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi\", \"summer intern at acme, built rest apis in python\"], \"eligibility_concerns\": [\"Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.\"], \"confidence\": {\"label\": \"high\", \"overall\": 1.0, \"profile_completeness\": 1.0, \"job_completeness\": 1.0, \"insufficient_candidate_components\": [\"Internship eligibility / constraints\"], \"insufficient_job_components\": [\"Education compatibility\"]}, \"score_breakdown\": [{\"key\": \"required_technical_skills\", \"label\": \"Required technical skills\", \"weight\": 35, \"points_earned\": 35.0, \"points_possible\": 35, \"status\": \"evaluated\", \"notes\": [\"Matched 3 of 3 explicit/identified required skills.\"], \"matched\": [\"Python\", \"SQL\", \"Git\"], \"missing\": [], \"concerns\": []}, {\"key\": \"preferred_skills\", \"label\": \"Preferred skills\", \"weight\": 10, \"points_earned\": 5.0, \"points_possible\": 10, \"status\": \"evaluated\", \"notes\": [\"Matched 1 of 2 preferred skills.\"], \"matched\": [\"React\"], \"missing\": [\"Docker\"], \"concerns\": []}, {\"key\": \"relevant_projects\", \"label\": \"Relevant projects\", \"weight\": 15, \"points_earned\": 10.0, \"points_possible\": 15, \"status\": \"evaluated\", \"notes\": [\"Found 2 project/portfolio evidence line(s) aligned to role keywords.\"], \"matched\": [\"asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi\", \"built a react dashboard with python fastapi backend\"], \"missing\": [], \"concerns\": []}, {\"key\": \"relevant_experience\", \"label\": \"Relevant experience\", \"weight\": 15, \"points_earned\": 10.75, \"points_possible\": 15, \"status\": \"evaluated\", \"notes\": [\"Found 2 experience evidence line(s) aligned to role keywords.\"], \"matched\": [\"asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi\", \"summer intern at acme, built rest apis in python\"], \"missing\": [], \"concerns\": []}, {\"key\": \"education_compatibility\", \"label\": \"Education compatibility\", \"weight\": 10, \"points_earned\": 0, \"points_possible\": 0, \"status\": \"insufficient_job_data\", \"notes\": [\"The job does not state an explicit education requirement; no education score was inferred.\"], \"matched\": [], \"missing\": [], \"concerns\": []}, {\"key\": \"internship_eligibility\", \"label\": \"Internship eligibility / constraints\", \"weight\": 5, \"points_earned\": 0, \"points_possible\": 0, \"status\": \"insufficient_candidate_data\", \"notes\": [\"Eligibility is not inferred from the saved profile; verify on the original posting.\"], \"matched\": [], \"missing\": [], \"concerns\": [\"Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.\"]}, {\"key\": \"location_work_mode\", \"label\": \"Location & work-mode preferences\", \"weight\": 10, \"points_earned\": 10.0, \"points_possible\": 10, \"status\": \"evaluated\", \"notes\": [\"Candidate location overlaps with job location.\"], \"matched\": [\"Candidate location overlaps with job location.\"], \"missing\": [], \"concerns\": []}]}, \"candidate_evidence\": {\"skills\": \"Python, React, SQL, Git\", \"education\": \"B.Tech Computer Science, 2027\", \"projects\": \"Built a React dashboard with Python FastAPI backend\", \"experience\": \"Summer intern at Acme, built REST APIs in Python\", \"certifications\": \"AWS Cloud Practitioner\", \"location_preference\": \"Pune, India\", \"interests\": \"Web development, AI\", \"resume_excerpt\": \"Asha Rao\\nSkills: Python, React, SQL\\nEducation: B.Tech Computer Science 2027\\nProjects: React dashboard with Python FastAPI\"}, \"job_evidence\": {\"title\": \"Software Engineer Intern\", \"company\": \"Example Corp\", \"location\": \"Remote, India\", \"work_mode\": \"remote\", \"required_skills\": [\"Python\", \"SQL\", \"Git\"], \"tags\": [\"python\", \"react\", \"sql\"], \"description_excerpt\": \"We are seeking a Software Engineer Intern. Required skills: Python, SQL, Git. Preferred: React, Docker. Build REST APIs and web dashboards. Currently enrolled in a Bachelor's degree program, graduating in 2027.\"}, \"instruction\": \"Do not invent facts. Keep explanation grounded in evidence above.\"}",
+        "task": "job_candidate_matching"
+      },
+      "response": {
+        "explanation": "Strong alignment with core requirements.\nFocus on React.",
+        "eligibility_concerns": [
+          "Verify graduation year."
+        ],
+        "evidence": [
+          {
+            "label": "Python APIs",
+            "value": "Built REST APIs in Python"
+          }
+        ]
+      },
+      "output": {
+        "overall_score": 83,
+        "match_category": "strong_match",
+        "score_breakdown": [
+          {
+            "key": "required_technical_skills",
+            "label": "Required technical skills",
+            "weight": 35,
+            "points_earned": 35.0,
+            "points_possible": 35,
+            "status": "evaluated",
+            "notes": [
+              "Matched 3 of 3 explicit/identified required skills."
+            ],
+            "matched": [
+              "Python",
+              "SQL",
+              "Git"
+            ],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "preferred_skills",
+            "label": "Preferred skills",
+            "weight": 10,
+            "points_earned": 5.0,
+            "points_possible": 10,
+            "status": "evaluated",
+            "notes": [
+              "Matched 1 of 2 preferred skills."
+            ],
+            "matched": [
+              "React"
+            ],
+            "missing": [
+              "Docker"
+            ],
+            "concerns": []
+          },
+          {
+            "key": "relevant_projects",
+            "label": "Relevant projects",
+            "weight": 15,
+            "points_earned": 10.0,
+            "points_possible": 15,
+            "status": "evaluated",
+            "notes": [
+              "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+            ],
+            "matched": [
+              "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+              "built a react dashboard with python fastapi backend"
+            ],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "relevant_experience",
+            "label": "Relevant experience",
+            "weight": 15,
+            "points_earned": 10.75,
+            "points_possible": 15,
+            "status": "evaluated",
+            "notes": [
+              "Found 2 experience evidence line(s) aligned to role keywords."
+            ],
+            "matched": [
+              "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+              "summer intern at acme, built rest apis in python"
+            ],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "education_compatibility",
+            "label": "Education compatibility",
+            "weight": 10,
+            "points_earned": 0,
+            "points_possible": 0,
+            "status": "insufficient_job_data",
+            "notes": [
+              "The job does not state an explicit education requirement; no education score was inferred."
+            ],
+            "matched": [],
+            "missing": [],
+            "concerns": []
+          },
+          {
+            "key": "internship_eligibility",
+            "label": "Internship eligibility / constraints",
+            "weight": 5,
+            "points_earned": 0,
+            "points_possible": 0,
+            "status": "insufficient_candidate_data",
+            "notes": [
+              "Eligibility is not inferred from the saved profile; verify on the original posting."
+            ],
+            "matched": [],
+            "missing": [],
+            "concerns": [
+              "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+            ]
+          },
+          {
+            "key": "location_work_mode",
+            "label": "Location & work-mode preferences",
+            "weight": 10,
+            "points_earned": 10.0,
+            "points_possible": 10,
+            "status": "evaluated",
+            "notes": [
+              "Candidate location overlaps with job location."
+            ],
+            "matched": [
+              "Candidate location overlaps with job location."
+            ],
+            "missing": [],
+            "concerns": []
+          }
+        ],
+        "matching_skills": [
+          "Python",
+          "SQL",
+          "Git",
+          "React"
+        ],
+        "missing_required_skills": [],
+        "missing_preferred_skills": [
+          "Docker"
+        ],
+        "relevant_projects": [
+          "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "built a react dashboard with python fastapi backend"
+        ],
+        "relevant_experience": [
+          "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "summer intern at acme, built rest apis in python"
+        ],
+        "eligibility_concerns": [
+          "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+        ],
+        "evidence": [
+          {
+            "type": "skill",
+            "label": "Matched skills",
+            "value": "Python, SQL, Git, React",
+            "source": "candidate_profile_or_resume"
+          },
+          {
+            "type": "project",
+            "label": "Relevant project evidence",
+            "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "source": "candidate_projects_or_resume"
+          },
+          {
+            "type": "project",
+            "label": "Relevant project evidence",
+            "value": "built a react dashboard with python fastapi backend",
+            "source": "candidate_projects_or_resume"
+          },
+          {
+            "type": "experience",
+            "label": "Relevant experience evidence",
+            "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "source": "candidate_experience_or_resume"
+          },
+          {
+            "type": "experience",
+            "label": "Relevant experience evidence",
+            "value": "summer intern at acme, built rest apis in python",
+            "source": "candidate_experience_or_resume"
+          },
+          {
+            "type": "gap",
+            "label": "Missing preferred skills",
+            "value": "Docker",
+            "source": "job_preferences_vs_candidate"
+          },
+          {
+            "type": "eligibility",
+            "label": "Eligibility concern",
+            "value": "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.",
+            "source": "job_description"
+          },
+          {
+            "type": "ai_note",
+            "label": "Python APIs",
+            "value": "Built REST APIs in Python",
+            "source": "ai_explanation_non_authoritative"
+          }
+        ],
+        "explanation": "Overall deterministic match score: 83/100 (strong match). Score calculation: 70.75 earned of 85 assessable weighted points, scaled to 100; job components without explicit evidence are excluded, while missing candidate evidence earns no points. Required skills matched 3/3. Missing candidate data limited: Internship eligibility / constraints. Eligibility concerns require manual verification (1). This score is an explainable estimate, not a guarantee of selection. AI context: Strong alignment with core requirements. Focus on React.",
+        "confidence": {
+          "label": "high",
+          "overall": 1.0,
+          "profile_completeness": 1.0,
+          "job_completeness": 1.0,
+          "insufficient_candidate_components": [
+            "Internship eligibility / constraints"
+          ],
+          "insufficient_job_components": [
+            "Education compatibility"
+          ]
+        },
+        "method": "deterministic_v3",
+        "weights": {
+          "required_technical_skills": 35,
+          "preferred_skills": 10,
+          "relevant_projects": 15,
+          "relevant_experience": 15,
+          "education_compatibility": 10,
+          "internship_eligibility": 5,
+          "location_work_mode": 10
+        },
+        "insufficient_data": {
+          "candidate": [
+            "Internship eligibility / constraints"
+          ],
+          "job": [
+            "Education compatibility"
+          ]
+        },
+        "ai_used": true,
+        "ai_provider": "gemini",
+        "ai_model": "gemini/gemini-3.5-flash-lite(direct)",
+        "ai_status": "used"
+      }
+    },
+    "ai_error_output": {
+      "overall_score": 83,
+      "match_category": "strong_match",
+      "score_breakdown": [
+        {
+          "key": "required_technical_skills",
+          "label": "Required technical skills",
+          "weight": 35,
+          "points_earned": 35.0,
+          "points_possible": 35,
+          "status": "evaluated",
+          "notes": [
+            "Matched 3 of 3 explicit/identified required skills."
+          ],
+          "matched": [
+            "Python",
+            "SQL",
+            "Git"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "preferred_skills",
+          "label": "Preferred skills",
+          "weight": 10,
+          "points_earned": 5.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Matched 1 of 2 preferred skills."
+          ],
+          "matched": [
+            "React"
+          ],
+          "missing": [
+            "Docker"
+          ],
+          "concerns": []
+        },
+        {
+          "key": "relevant_projects",
+          "label": "Relevant projects",
+          "weight": 15,
+          "points_earned": 10.0,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 project/portfolio evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "built a react dashboard with python fastapi backend"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "relevant_experience",
+          "label": "Relevant experience",
+          "weight": 15,
+          "points_earned": 10.75,
+          "points_possible": 15,
+          "status": "evaluated",
+          "notes": [
+            "Found 2 experience evidence line(s) aligned to role keywords."
+          ],
+          "matched": [
+            "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+            "summer intern at acme, built rest apis in python"
+          ],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "education_compatibility",
+          "label": "Education compatibility",
+          "weight": 10,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_job_data",
+          "notes": [
+            "The job does not state an explicit education requirement; no education score was inferred."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": []
+        },
+        {
+          "key": "internship_eligibility",
+          "label": "Internship eligibility / constraints",
+          "weight": 5,
+          "points_earned": 0,
+          "points_possible": 0,
+          "status": "insufficient_candidate_data",
+          "notes": [
+            "Eligibility is not inferred from the saved profile; verify on the original posting."
+          ],
+          "matched": [],
+          "missing": [],
+          "concerns": [
+            "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+          ]
+        },
+        {
+          "key": "location_work_mode",
+          "label": "Location & work-mode preferences",
+          "weight": 10,
+          "points_earned": 10.0,
+          "points_possible": 10,
+          "status": "evaluated",
+          "notes": [
+            "Candidate location overlaps with job location."
+          ],
+          "matched": [
+            "Candidate location overlaps with job location."
+          ],
+          "missing": [],
+          "concerns": []
+        }
+      ],
+      "matching_skills": [
+        "Python",
+        "SQL",
+        "Git",
+        "React"
+      ],
+      "missing_required_skills": [],
+      "missing_preferred_skills": [
+        "Docker"
+      ],
+      "relevant_projects": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "built a react dashboard with python fastapi backend"
+      ],
+      "relevant_experience": [
+        "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+        "summer intern at acme, built rest apis in python"
+      ],
+      "eligibility_concerns": [
+        "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting."
+      ],
+      "evidence": [
+        {
+          "type": "skill",
+          "label": "Matched skills",
+          "value": "Python, SQL, Git, React",
+          "source": "candidate_profile_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "project",
+          "label": "Relevant project evidence",
+          "value": "built a react dashboard with python fastapi backend",
+          "source": "candidate_projects_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "asha rao skills: python, react, sql education: b.tech computer science 2027 projects: react dashboard with python fastapi",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "experience",
+          "label": "Relevant experience evidence",
+          "value": "summer intern at acme, built rest apis in python",
+          "source": "candidate_experience_or_resume"
+        },
+        {
+          "type": "gap",
+          "label": "Missing preferred skills",
+          "value": "Docker",
+          "source": "job_preferences_vs_candidate"
+        },
+        {
+          "type": "eligibility",
+          "label": "Eligibility concern",
+          "value": "Job mentions 'currently enrolled'; verify this condition against the candidate's confirmed details and the original posting.",
+          "source": "job_description"
+        }
+      ],
+      "explanation": "Overall deterministic match score: 83/100 (strong match). Score calculation: 70.75 earned of 85 assessable weighted points, scaled to 100; job components without explicit evidence are excluded, while missing candidate evidence earns no points. Required skills matched 3/3. Missing candidate data limited: Internship eligibility / constraints. Eligibility concerns require manual verification (1). This score is an explainable estimate, not a guarantee of selection.",
+      "confidence": {
+        "label": "high",
+        "overall": 1.0,
+        "profile_completeness": 1.0,
+        "job_completeness": 1.0,
+        "insufficient_candidate_components": [
+          "Internship eligibility / constraints"
+        ],
+        "insufficient_job_components": [
+          "Education compatibility"
+        ]
+      },
+      "method": "deterministic_v3",
+      "weights": {
+        "required_technical_skills": 35,
+        "preferred_skills": 10,
+        "relevant_projects": 15,
+        "relevant_experience": 15,
+        "education_compatibility": 10,
+        "internship_eligibility": 5,
+        "location_work_mode": 10
+      },
+      "insufficient_data": {
+        "candidate": [
+          "Internship eligibility / constraints"
+        ],
+        "job": [
+          "Education compatibility"
+        ]
+      },
+      "ai_used": false,
+      "ai_provider": "",
+      "ai_model": "",
+      "ai_status": "unavailable",
+      "ai_note": "Deterministic score shown. AI explanation unavailable: Gemini (gemini-3.5-flash-lite) error (500): HTTP 500"
+    }
+  },
+  "providers": [
+    {
+      "name": "gemini_success",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Return JSON only."
+        },
+        {
+          "role": "user",
+          "content": "Say ok."
+        }
+      ],
+      "settings": {
+        "gemini_api_key": "test-gemini-key",
+        "openrouter_api_key": "",
+        "openrouter_enabled": false,
+        "openrouter_base_url": "https://openrouter.ai/api/v1",
+        "nvidia_api_key": "",
+        "nvidia_enabled": false,
+        "nvidia_free_tier_confirmed": false,
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "ollama_enabled": false,
+        "ollama_free_models": "",
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "litellm_enabled": false,
+        "litellm_free_models": "",
+        "litellm_base_url": "http://127.0.0.1:4000",
+        "litellm_master_key": "",
+        "temperature": 0.2,
+        "max_retries": 2
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+          "headers": {
+            "Content-Type": "application/json",
+            "x-goog-api-key": "test-gemini-key"
+          },
+          "body": {
+            "contents": [
+              {
+                "parts": [
+                  {
+                    "text": "[system]\nReturn JSON only.\n\n[user]\nSay ok."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "temperature": 0.2,
+              "responseMimeType": "application/json"
+            }
+          },
+          "timeout": 20.0
+        }
+      ],
+      "result": {
+        "text": "{\"ok\": true}",
+        "model_used": "gemini/gemini-3.5-flash-lite(direct)",
+        "tokens": {
+          "prompt_tokens": 3,
+          "completion_tokens": 2,
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "gemini_429_then_success_retry",
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Return JSON only."
+        },
+        {
+          "role": "user",
+          "content": "Say ok."
+        }
+      ],
+      "settings": {
+        "gemini_api_key": "test-gemini-key",
+        "openrouter_api_key": "",
+        "openrouter_enabled": false,
+        "openrouter_base_url": "https://openrouter.ai/api/v1",
+        "nvidia_api_key": "",
+        "nvidia_enabled": false,
+        "nvidia_free_tier_confirmed": false,
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "ollama_enabled": false,
+        "ollama_free_models": "",
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "litellm_enabled": false,
+        "litellm_free_models": "",
+        "litellm_base_url": "http://127.0.0.1:4000",
+        "litellm_master_key": "",
+        "temperature": 0.2,
+        "max_retries": 2
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+          "headers": {
+            "Content-Type": "application/json",
+            "x-goog-api-key": "test-gemini-key"
+          },
+          "body": {
+            "contents": [
+              {
+                "parts": [
+                  {
+                    "text": "[system]\nReturn JSON only.\n\n[user]\nSay ok."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "temperature": 0.2,
+              "responseMimeType": "application/json"
+            }
+          },
+          "timeout": 20.0
+        },
+        {
+          "method": "POST",
+          "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+          "headers": {
+            "Content-Type": "application/json",
+            "x-goog-api-key": "test-gemini-key"
+          },
+          "body": {
+            "contents": [
+              {
+                "parts": [
+                  {
+                    "text": "[system]\nReturn JSON only.\n\n[user]\nSay ok."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "temperature": 0.2,
+              "responseMimeType": "application/json"
+            }
+          },
+          "timeout": 20.0
+        }
+      ],
+      "result": {
+        "text": "{\"ok\": true}",
+        "model_used": "gemini/gemini-3.5-flash-lite(direct)",
+        "tokens": {
+          "prompt_tokens": 3,
+          "completion_tokens": 2,
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "openrouter_success",
+      "provider": "openrouter",
+      "model": "z-ai/glm-5.3:free",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Return JSON only."
+        },
+        {
+          "role": "user",
+          "content": "Say ok."
+        }
+      ],
+      "settings": {
+        "gemini_api_key": "",
+        "openrouter_api_key": "sk-test-openrouter-key-123456",
+        "openrouter_enabled": true,
+        "openrouter_base_url": "https://openrouter.ai/api/v1",
+        "nvidia_api_key": "",
+        "nvidia_enabled": false,
+        "nvidia_free_tier_confirmed": false,
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "ollama_enabled": false,
+        "ollama_free_models": "",
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "litellm_enabled": false,
+        "litellm_free_models": "",
+        "litellm_base_url": "http://127.0.0.1:4000",
+        "litellm_master_key": "",
+        "temperature": 0.2,
+        "max_retries": 2
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "url": "https://openrouter.ai/api/v1/chat/completions",
+          "headers": {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer sk-test-openrouter-key-123456",
+            "X-Title": "Internship Hunter"
+          },
+          "body": {
+            "model": "z-ai/glm-5.3:free",
+            "messages": [
+              {
+                "role": "system",
+                "content": "Return JSON only."
+              },
+              {
+                "role": "user",
+                "content": "Say ok."
+              }
+            ],
+            "temperature": 0.2,
+            "response_format": {
+              "type": "json_object"
+            }
+          },
+          "timeout": 20.0
+        }
+      ],
+      "result": {
+        "text": "{\"ok\": true}",
+        "model_used": "openrouter/z-ai/glm-5.3:free",
+        "tokens": {
+          "prompt_tokens": 4,
+          "completion_tokens": 1,
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "nvidia_success",
+      "provider": "nvidia",
+      "model": "meta/llama-3.1-8b-instruct",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Return JSON only."
+        },
+        {
+          "role": "user",
+          "content": "Say ok."
+        }
+      ],
+      "settings": {
+        "gemini_api_key": "",
+        "openrouter_api_key": "",
+        "openrouter_enabled": false,
+        "openrouter_base_url": "https://openrouter.ai/api/v1",
+        "nvidia_api_key": "nvapi-test-key-1234567890",
+        "nvidia_enabled": true,
+        "nvidia_free_tier_confirmed": true,
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "ollama_enabled": false,
+        "ollama_free_models": "",
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "litellm_enabled": false,
+        "litellm_free_models": "",
+        "litellm_base_url": "http://127.0.0.1:4000",
+        "litellm_master_key": "",
+        "temperature": 0.2,
+        "max_retries": 2
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "url": "https://integrate.api.nvidia.com/v1/chat/completions",
+          "headers": {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer nvapi-test-key-1234567890"
+          },
+          "body": {
+            "model": "meta/llama-3.1-8b-instruct",
+            "messages": [
+              {
+                "role": "system",
+                "content": "Return JSON only."
+              },
+              {
+                "role": "user",
+                "content": "Say ok."
+              }
+            ],
+            "temperature": 0.2,
+            "response_format": {
+              "type": "json_object"
+            }
+          },
+          "timeout": 15.0
+        }
+      ],
+      "result": {
+        "text": "{\"ok\": true}",
+        "model_used": "nvidia/meta/llama-3.1-8b-instruct(direct)",
+        "tokens": {
+          "prompt_tokens": 4,
+          "completion_tokens": 1,
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "ollama_success",
+      "provider": "ollama",
+      "model": "llama3.2:latest",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Return JSON only."
+        },
+        {
+          "role": "user",
+          "content": "Say ok."
+        }
+      ],
+      "settings": {
+        "gemini_api_key": "",
+        "openrouter_api_key": "",
+        "openrouter_enabled": false,
+        "openrouter_base_url": "https://openrouter.ai/api/v1",
+        "nvidia_api_key": "",
+        "nvidia_enabled": false,
+        "nvidia_free_tier_confirmed": false,
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "ollama_enabled": true,
+        "ollama_free_models": "llama3.2:latest",
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "litellm_enabled": false,
+        "litellm_free_models": "",
+        "litellm_base_url": "http://127.0.0.1:4000",
+        "litellm_master_key": "",
+        "temperature": 0.2,
+        "max_retries": 2
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "url": "http://127.0.0.1:11434/v1/chat/completions",
+          "headers": {
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "model": "llama3.2:latest",
+            "messages": [
+              {
+                "role": "system",
+                "content": "Return JSON only."
+              },
+              {
+                "role": "user",
+                "content": "Say ok."
+              }
+            ],
+            "temperature": 0.2,
+            "response_format": {
+              "type": "json_object"
+            }
+          },
+          "timeout": 30.0
+        }
+      ],
+      "result": {
+        "text": "{\"ok\": true}",
+        "model_used": "ollama/llama3.2:latest(local)",
+        "tokens": {
+          "prompt_tokens": 4,
+          "completion_tokens": 1,
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "litellm_success",
+      "provider": "litellm",
+      "model": "internship-hunter",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Return JSON only."
+        },
+        {
+          "role": "user",
+          "content": "Say ok."
+        }
+      ],
+      "settings": {
+        "gemini_api_key": "",
+        "openrouter_api_key": "",
+        "openrouter_enabled": false,
+        "openrouter_base_url": "https://openrouter.ai/api/v1",
+        "nvidia_api_key": "",
+        "nvidia_enabled": false,
+        "nvidia_free_tier_confirmed": false,
+        "nvidia_base_url": "https://integrate.api.nvidia.com/v1",
+        "ollama_enabled": false,
+        "ollama_free_models": "",
+        "ollama_base_url": "http://127.0.0.1:11434",
+        "litellm_enabled": true,
+        "litellm_free_models": "internship-hunter",
+        "litellm_base_url": "http://127.0.0.1:4000",
+        "litellm_master_key": "test-master-key",
+        "temperature": 0.2,
+        "max_retries": 2
+      },
+      "requests": [
+        {
+          "method": "POST",
+          "url": "http://127.0.0.1:4000/v1/chat/completions",
+          "headers": {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer test-master-key"
+          },
+          "body": {
+            "model": "internship-hunter",
+            "messages": [
+              {
+                "role": "system",
+                "content": "Return JSON only."
+              },
+              {
+                "role": "user",
+                "content": "Say ok."
+              }
+            ],
+            "temperature": 0.2,
+            "response_format": {
+              "type": "json_object"
+            }
+          },
+          "timeout": 20.0
+        }
+      ],
+      "result": {
+        "text": "{\"ok\": true}",
+        "model_used": "litellm/internship-hunter(proxy)",
+        "tokens": {
+          "prompt_tokens": 4,
+          "completion_tokens": 1,
+          "total_tokens": 5
+        }
+      }
+    }
+  ],
+  "provider_failure_chain": {
+    "http_status": 500,
+    "retry_error": "Gemini gemini-3.5-flash-lite failed after 2 attempt(s): Gemini (gemini-3.5-flash-lite) error (500): HTTP 500",
+    "execute_error": "No eligible free AI provider is available. gemini: Gemini gemini-3.5-flash-lite failed after 2 attempt(s): Gemini (gemini-3.5-flash-lite) error (500): HTTP 500",
+    "redacted_reason": "No eligible free AI provider is available. gemini: Gemini gemini-3.5-flash-lite failed after 2 attempt(s): Gemini (gemini-3.5-flash-lite) error (500): HTTP 500",
+    "analysis_warning": "AI analysis unavailable (No eligible free AI provider is available. gemini: Gemini gemini-3.5-flash-lite failed after 2 attempt(s): Gemini (gemini-3.5-flash-lite) error (500): HTTP 500); showing rule-based deterministic analysis.",
+    "resume_warning": "AI resume assistant unavailable (No eligible free AI provider is available. gemini: Gemini gemini-3.5-flash-lite failed after 2 attempt(s): Gemini (gemini-3.5-flash-lite) error (500): HTTP 500); showing rule-based suggestions grounded in your resume.",
+    "match_note": "Deterministic score shown. AI explanation unavailable: No eligible free AI provider is available. gemini: Gemini gemini-3.5-flash-lite failed after 2 attempt(s): Gemini (gemini-3.5-flash-lite) error (500): HTTP 500"
+  }
+}

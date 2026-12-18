@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
 import { config } from '../../config/env.js';
 import { AICacheEntry, AIProviderState, AIUsageDaily, AIUsageEvent } from '../../models/index.js';
-import { SUPPORTED_PROVIDERS, anyProviderConfigured, enforcePaidCeiling, freeModelSnapshot, normalizeTask, parseCandidate, providerConfigured, resolveRoutes, validateCandidate, verifyOpenRouterModel, type ProviderName } from './policy.js';
+import {
+  SUPPORTED_PROVIDERS, enforcePaidCeiling, freeModelSnapshot, normalizeTask,
+  parseCandidate, providerConfigured, resolveRoutes, validateCandidate, verifyOpenRouterModel, type ProviderName,
+} from './policy.js';
 import { PROVIDER_CALLS } from './providers.js';
-import { AIServiceError, extractJson, redact } from './utils.js';
+import { AIServiceError, AITransientError, configuredSecrets, extractJson, redact } from './utils.js';
 
 export interface AIResult {
   data: Record<string, unknown>;
@@ -14,15 +17,15 @@ export interface AIResult {
   tokens: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
 }
 
+const LARGE_LIMIT = 1_000_000_000;
+const inflight = new Map<string, Promise<AIResult>>();
+
 function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-function secrets(): string[] {
-  return [
-    config.ai.geminiApiKey, config.ai.openrouterApiKey, config.ai.litellmMasterKey,
-    config.email.gmailClientSecret, config.email.outlookClientSecret, config.automationSecret,
-  ].filter(Boolean);
+function providerLimit(provider: string): number {
+  return provider === 'openrouter' ? config.ai.openrouterDailyRequestLimit : config.ai.providerDailyRequestLimit;
 }
 
 function cacheKey(task: string, system: string, user: string, routes: string[]): string {
@@ -34,83 +37,255 @@ function cacheKey(task: string, system: string, user: string, routes: string[]):
   return crypto.createHash('sha256').update(fingerprint).digest('hex');
 }
 
-async function quotaAvailable(provider: string): Promise<{ allowed: boolean; reason: string }> {
-  const day = today();
-  const rows = await AIUsageDaily.find({ day, provider: { $in: ['*', provider] } }).lean();
-  const total = rows.filter((r) => r.provider === '*').reduce((sum, r) => sum + r.request_count, 0);
-  const providerTotal = rows.filter((r) => r.provider === provider).reduce((sum, r) => sum + r.request_count, 0);
-  const tokens = rows.reduce((sum, r) => sum + r.total_tokens, 0);
-  if (total >= config.ai.dailyRequestLimit) return { allowed: false, reason: `daily request limit (${config.ai.dailyRequestLimit}) reached` };
-  if (providerTotal >= config.ai.providerDailyRequestLimit) return { allowed: false, reason: `provider daily request limit (${config.ai.providerDailyRequestLimit}) reached` };
-  if (tokens >= config.ai.dailyTokenLimit) return { allowed: false, reason: `daily token limit (${config.ai.dailyTokenLimit}) reached` };
-  return { allowed: true, reason: '' };
+function counterKeys(provider: string, model: string): Array<[string, string]> {
+  return [['*', '*'], [provider, '*'], [provider, model]];
 }
 
-async function recordUsage(input: {
-  task: string; provider: string; model: string; outcome: string; latencyMs?: number;
-  tokens?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
-  statusCode?: number; detail?: string;
-}) {
-  const day = today();
-  const tokens = input.tokens || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-  const success = input.outcome === 'success' || input.outcome === 'cache_hit';
-  const increment: Record<string, number> = {
-    request_count: input.outcome === 'cache_hit' ? 0 : 1,
-    failed_count: input.outcome === 'failure' || input.outcome === 'policy' || input.outcome === 'quota_exceeded' ? 1 : 0,
-    rate_limited_count: input.statusCode === 429 ? 1 : 0,
-    prompt_tokens: tokens.prompt_tokens || 0,
-    completion_tokens: tokens.completion_tokens || 0,
-    total_tokens: tokens.total_tokens || 0,
-  };
-  for (const provider of ['*', input.provider]) {
+async function incrementWithLimit(day: string, provider: string, model: string, limit: number, inc: Record<string, number>): Promise<boolean> {
+  try {
     await AIUsageDaily.updateOne(
-      { day, provider, model: provider === '*' ? '*' : input.model },
-      { $inc: increment, $setOnInsert: { day, provider, model: provider === '*' ? '*' : input.model } },
+      { day, provider, model, request_count: { $lt: Math.max(0, limit) } },
+      { $inc: inc, $setOnInsert: { day, provider, model } },
+      { upsert: true },
+    );
+    return true;
+  } catch (error) {
+    if ((error as { code?: number })?.code === 11000) return false;
+    throw error;
+  }
+}
+
+async function incrementCounters(day: string, provider: string, model: string, inc: Record<string, number>): Promise<void> {
+  for (const [keyProvider, keyModel] of counterKeys(provider, model)) {
+    await AIUsageDaily.updateOne(
+      { day, provider: keyProvider, model: keyModel },
+      { $inc: inc, $setOnInsert: { day, provider: keyProvider, model: keyModel } },
       { upsert: true },
     );
   }
-  await AIUsageEvent.create({
-    task: input.task, provider: input.provider, model: input.model, outcome: input.outcome,
-    status_code: input.statusCode ?? null, latency_ms: input.latencyMs || 0,
-    prompt_tokens: tokens.prompt_tokens || 0, completion_tokens: tokens.completion_tokens || 0,
-    total_tokens: tokens.total_tokens || 0, estimated_cost_inr: 0,
-    detail: redact(input.detail || '', secrets()),
-  });
-  if (input.provider && input.provider !== '*') {
-    if (success) {
-      await AIProviderState.updateOne(
-        { provider: input.provider },
-        {
-          $set: {
-            verified: true, last_success_at: new Date(), last_success_model: input.model,
-            last_success_task: input.task, last_latency_ms: input.latencyMs || 0,
-            last_tokens: tokens.total_tokens || 0, consecutive_failures: 0,
-            circuit_open_until: null,
-          },
-          $setOnInsert: { provider: input.provider },
+}
+
+/** Reserve request capacity up front (atomic increments, rollback on partial failure). */
+async function reserve(provider: string): Promise<{ allowed: boolean; reason: string }> {
+  const day = today();
+  try {
+    const globalRow = await AIUsageDaily.findOne({ day, provider: '*', model: '*' }).lean();
+    if (globalRow && (globalRow.total_tokens || 0) >= config.ai.dailyTokenLimit) {
+      return { allowed: false, reason: 'Daily AI token limit reached' };
+    }
+    const globalOk = await incrementWithLimit(day, '*', '*', config.ai.dailyRequestLimit, { request_count: 1 });
+    if (!globalOk) return { allowed: false, reason: 'Daily AI request limit reached' };
+    const providerOk = await incrementWithLimit(day, provider, '*', providerLimit(provider), { request_count: 1 });
+    if (!providerOk) {
+      await AIUsageDaily.updateOne({ day, provider: '*', model: '*' }, { $inc: { request_count: -1 } });
+      return { allowed: false, reason: `${provider} daily request limit reached` };
+    }
+    return { allowed: true, reason: '' };
+  } catch {
+    return { allowed: false, reason: 'Usage tracking unavailable' };
+  }
+}
+
+async function reserveModelCounter(day: string, provider: string, model: string): Promise<void> {
+  await incrementWithLimit(day, provider, model, LARGE_LIMIT, { request_count: 1 });
+}
+
+async function recordSuccess(input: {
+  task: string; provider: string; model: string; latencyMs: number;
+  tokens?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  outcome?: 'success' | 'cache_hit';
+}) {
+  const day = today();
+  const tokens = input.tokens || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  const outcome = input.outcome || 'success';
+  try {
+    await incrementCounters(day, input.provider, input.model, {
+      prompt_tokens: tokens.prompt_tokens || 0,
+      completion_tokens: tokens.completion_tokens || 0,
+      total_tokens: tokens.total_tokens || 0,
+    });
+    await AIProviderState.updateOne(
+      { provider: input.provider },
+      {
+        $set: {
+          verified: true,
+          last_success_at: new Date(),
+          last_success_model: input.model,
+          last_success_task: input.task,
+          last_latency_ms: Math.max(0, Math.floor(input.latencyMs || 0)),
+          last_tokens: tokens.total_tokens || 0,
+          last_error: '',
+          last_error_at: null,
+          consecutive_failures: 0,
+          circuit_open_until: null,
+          rate_limited_until: null,
         },
-        { upsert: true },
-      );
-    } else if (input.outcome === 'failure' || input.outcome === 'policy') {
-      const state = await AIProviderState.findOne({ provider: input.provider }).lean();
-      const failures = (state?.consecutive_failures || 0) + 1;
-      const circuitOpen = failures >= 3 ? new Date(Date.now() + 5 * 60 * 1000) : null;
-      await AIProviderState.updateOne(
-        { provider: input.provider },
-        {
-          $set: {
-            consecutive_failures: failures,
-            last_error_at: new Date(),
-            last_error: redact(input.detail || input.outcome, secrets()).slice(0, 500),
-            ...(circuitOpen ? { circuit_open_until: circuitOpen } : {}),
-            ...(input.statusCode === 429 ? { rate_limited_until: new Date(Date.now() + 60_000) } : {}),
-          },
-          $setOnInsert: { provider: input.provider },
-        },
-        { upsert: true },
-      );
+        $setOnInsert: { provider: input.provider },
+      },
+      { upsert: true },
+    );
+    await AIUsageEvent.create({
+      task: input.task, provider: input.provider, model: input.model, outcome,
+      status_code: outcome === 'success' ? 200 : null,
+      latency_ms: Math.max(0, Math.floor(input.latencyMs || 0)),
+      prompt_tokens: tokens.prompt_tokens || 0, completion_tokens: tokens.completion_tokens || 0,
+      total_tokens: tokens.total_tokens || 0, estimated_cost_inr: 0,
+      detail: outcome === 'success' ? 'verified free-model response' : 'cache hit',
+    });
+  } catch {
+    // Usage recording must never break a successful AI request.
+  }
+}
+
+async function recordFailure(input: {
+  task: string; provider: string; model: string; detail: string;
+  statusCode?: number; fallback?: boolean; outcome?: string; latencyMs?: number;
+}) {
+  const day = today();
+  const rateLimited = input.statusCode === 429;
+  const outcome = input.outcome || (rateLimited ? 'rate_limit' : input.fallback ? 'fallback' : 'failure');
+  const safeDetail = redact(input.detail || '');
+  try {
+    await incrementCounters(day, input.provider, input.model, {
+      failed_count: 1,
+      rate_limited_count: rateLimited ? 1 : 0,
+      fallback_count: input.fallback ? 1 : 0,
+    });
+    const state = await AIProviderState.findOne({ provider: input.provider }).lean();
+    const failures = (state?.consecutive_failures || 0) + 1;
+    const threshold = Math.max(1, config.ai.circuitFailureThreshold || 3);
+    const update: Record<string, unknown> = {
+      consecutive_failures: failures,
+      last_error_at: new Date(),
+      last_error: safeDetail,
+    };
+    if (rateLimited) update.rate_limited_until = new Date(Date.now() + 60_000);
+    if (failures >= threshold) {
+      const cooldown = Math.max(30, config.ai.circuitCooldownSeconds || 300);
+      update.circuit_open_until = new Date(Date.now() + cooldown * 1000);
+    }
+    await AIProviderState.updateOne(
+      { provider: input.provider },
+      { $set: update, $setOnInsert: { provider: input.provider } },
+      { upsert: true },
+    );
+    await AIUsageEvent.create({
+      task: input.task, provider: input.provider, model: input.model, outcome,
+      status_code: input.statusCode ?? null, latency_ms: Math.max(0, Math.floor(input.latencyMs || 0)),
+      estimated_cost_inr: 0, detail: safeDetail,
+    });
+  } catch {
+    // Never mask the original provider failure.
+  }
+}
+
+async function providerUnavailableReason(provider: string): Promise<string | null> {
+  const state = await AIProviderState.findOne({ provider }).lean();
+  if (!state) return null;
+  const now = Date.now();
+  if (state.rate_limited_until && new Date(state.rate_limited_until).getTime() > now) return 'rate-limit cooldown active';
+  if (state.circuit_open_until && new Date(state.circuit_open_until).getTime() > now) return 'circuit breaker open';
+  return null;
+}
+
+function failuresMessage(failures: string[]): string {
+  const base = 'No eligible free AI provider is available.';
+  return redact(failures.length ? `${base} ${failures.join(' | ')}` : base);
+}
+
+async function execute(input: {
+  messages: Array<{ role: string; content: string }>; task: string; candidates: string[];
+  deadline: number; validator?: (data: Record<string, unknown>) => void;
+}): Promise<AIResult> {
+  const { messages, task, candidates, deadline, validator } = input;
+  const failures: string[] = [];
+
+  let configuredCandidates = 0;
+  for (const candidate of candidates) {
+    try {
+      const [provider] = parseCandidate(candidate);
+      if (providerConfigured(provider)) configuredCandidates += 1;
+    } catch {
+      // ignore malformed route
     }
   }
+  if (configuredCandidates === 0) {
+    throw new AIServiceError('AI is not configured. Set GEMINI_API_KEY, or configure an approved free provider.');
+  }
+
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index];
+    if (Date.now() >= deadline) throw new AIServiceError('AI request budget exceeded before a free provider responded');
+    let provider: ProviderName;
+    let model: string;
+    try {
+      [provider, model] = parseCandidate(candidate);
+      validateCandidate(provider, model);
+    } catch (error) {
+      failures.push(redact(error instanceof Error ? error.message : String(error)));
+      continue;
+    }
+    if (!providerConfigured(provider)) continue;
+
+    let hasFallback = false;
+    for (const later of candidates.slice(index + 1)) {
+      try {
+        const [otherProvider] = parseCandidate(later);
+        if (providerConfigured(otherProvider)) { hasFallback = true; break; }
+      } catch {
+        // skip malformed candidate
+      }
+    }
+
+    if (provider === 'openrouter') {
+      const [verified, reason] = await verifyOpenRouterModel(model);
+      if (!verified) {
+        const safeReason = redact(reason);
+        failures.push(`openrouter: ${safeReason}`);
+        await recordFailure({ task, provider, model, detail: safeReason, fallback: hasFallback, outcome: 'policy' });
+        continue;
+      }
+    }
+
+    const blockedReason = await providerUnavailableReason(provider);
+    if (blockedReason) {
+      failures.push(`${provider}: ${blockedReason}`);
+      continue;
+    }
+
+    const reservation = await reserve(provider);
+    if (!reservation.allowed) {
+      failures.push(`${provider}: ${reservation.reason}`);
+      await recordFailure({ task, provider, model, detail: reservation.reason, fallback: hasFallback, outcome: 'quota_exceeded' });
+      continue;
+    }
+    try { await reserveModelCounter(today(), provider, model); } catch { /* non-fatal model counter */ }
+
+    const started = Date.now();
+    try {
+      const response = await PROVIDER_CALLS[provider](messages, model, deadline);
+      const data = extractJson(response.text);
+      if (validator) {
+        try {
+          validator(data);
+        } catch (error) {
+          throw new AITransientError(`schema validation failed: ${error instanceof Error ? error.message : 'invalid'}`);
+        }
+      }
+      const latencyMs = Date.now() - started;
+      await recordSuccess({ task, provider, model, latencyMs, tokens: response.tokens });
+      return { data, model_used: response.model_used, provider, task, cached: false, tokens: response.tokens };
+    } catch (error) {
+      const statusCode = error instanceof AIServiceError ? error.statusCode : undefined;
+      await recordFailure({
+        task, provider, model, detail: error instanceof Error ? error.message : String(error),
+        statusCode, fallback: hasFallback, latencyMs: Date.now() - started,
+      });
+      failures.push(`${provider}: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`AI provider ${provider} model ${model} failed (${error instanceof Error ? error.name : 'Error'}); trying next free candidate`);
+    }
+  }
+  throw new AIServiceError(failuresMessage(failures));
 }
 
 export async function chatJsonWithMeta(
@@ -122,97 +297,66 @@ export async function chatJsonWithMeta(
   const task = normalizeTask(options.task || 'job_description_analysis');
   const routes = resolveRoutes();
   const candidates = routes[task] || routes.job_description_analysis || [];
-  const versionedSystem = `${system}\n\nPrompt version: ${config.ai.promptVersion}`;
+  if (!routes[task] && !routes.job_description_analysis) throw new AIServiceError(failuresMessage([]));
+  const version = config.ai.promptVersion || '';
+  const versionedSystem = version ? `${system}\n\nPrompt version: ${version}` : system;
   const messages = [{ role: 'system', content: versionedSystem }, { role: 'user', content: user }];
   const key = cacheKey(task, versionedSystem, user, candidates);
 
   if (config.ai.cacheEnabled) {
     const cached = await AICacheEntry.findOne({ cache_key: key, expires_at: { $gt: new Date() } }).lean();
     if (cached?.payload && typeof cached.payload === 'object') {
+      const payload = cached.payload as Record<string, unknown>;
       try {
-        options.validator?.(cached.payload);
+        options.validator?.(payload);
         await AICacheEntry.updateOne({ cache_key: key }, { $inc: { hit_count: 1 } });
-        await recordUsage({ task, provider: cached.provider || 'unknown', model: cached.model || 'unknown', outcome: 'cache_hit' });
-        return { data: cached.payload, model_used: `${cached.model || 'cached'} (cached)`, provider: cached.provider || '', task, cached: true, tokens: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } };
+        await recordSuccess({ task, provider: cached.provider || 'unknown', model: cached.model || 'unknown', latencyMs: 0, tokens: {}, outcome: 'cache_hit' });
+        return {
+          data: payload, model_used: `${cached.model || 'cached'} (cached)`, provider: cached.provider || '',
+          task, cached: true, tokens: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+        };
       } catch {
-        await AICacheEntry.deleteOne({ cache_key: key });
+        // Invalid cached payload: ignore it and run the request normally.
       }
     }
   }
 
-  if (!anyProviderConfigured()) {
-    throw new AIServiceError('AI is not configured. Set GEMINI_API_KEY, or configure an approved free provider.');
-  }
+  const existing = inflight.get(key);
+  if (existing) return existing;
 
-  const failures: string[] = [];
-  const deadline = Date.now() + Math.max(1, config.ai.totalBudgetSeconds) * 1000;
-  for (const candidate of candidates) {
-    if (Date.now() >= deadline) throw new AIServiceError('AI request budget exceeded before a free provider responded');
-    let provider: ProviderName;
-    let model: string;
-    try {
-      [provider, model] = parseCandidate(candidate);
-      validateCandidate(provider, model);
-    } catch (error) {
-      failures.push(redact(String(error instanceof Error ? error.message : error), secrets()));
-      continue;
-    }
-    if (!providerConfigured(provider)) continue;
-    if (provider === 'openrouter') {
-      const [ok, reason] = await verifyOpenRouterModel(model);
-      if (!ok) {
-        failures.push(`openrouter: ${reason}`);
-        await recordUsage({ task, provider, model, outcome: 'policy', detail: reason });
-        continue;
-      }
-    }
-    const state = await AIProviderState.findOne({ provider }).lean();
-    const now = Date.now();
-    if (state?.circuit_open_until && new Date(state.circuit_open_until).getTime() > now) {
-      failures.push(`${provider}: circuit open after repeated failures`);
-      continue;
-    }
-    if (state?.rate_limited_until && new Date(state.rate_limited_until).getTime() > now) {
-      failures.push(`${provider}: temporarily rate-limited`);
-      continue;
-    }
-    const quota = await quotaAvailable(provider);
-    if (!quota.allowed) {
-      failures.push(`${provider}: ${quota.reason}`);
-      await recordUsage({ task, provider, model, outcome: 'quota_exceeded', detail: quota.reason });
-      continue;
-    }
-    const started = Date.now();
-    try {
-      const response = await PROVIDER_CALLS[provider](messages, model, deadline);
-      const data = extractJson(response.text);
-      if (options.validator) {
-        try { options.validator(data); } catch (error) { throw new AIServiceError(`AI response schema validation failed: ${error instanceof Error ? error.message : 'invalid'}`); }
-      }
-      await recordUsage({ task, provider, model, outcome: 'success', latencyMs: Date.now() - started, tokens: response.tokens });
-      if (config.ai.cacheEnabled) {
-        await AICacheEntry.updateOne(
-          { cache_key: key },
-          {
-            $set: {
-              task, provider, model: response.model_used, payload: data,
-              expires_at: new Date(Date.now() + config.ai.cacheTtlSeconds * 1000),
-            },
-            $setOnInsert: { cache_key: key },
+  const run = (async (): Promise<AIResult> => {
+    const deadline = Date.now() + Math.max(1, config.ai.totalBudgetSeconds) * 1000;
+    const result = await execute({ messages, task, candidates, deadline, validator: options.validator });
+    if (config.ai.cacheEnabled && config.ai.cacheTtlSeconds > 0) {
+      await AICacheEntry.updateOne(
+        { cache_key: key },
+        {
+          $set: {
+            task, provider: result.provider, model: result.model_used, payload: result.data,
+            expires_at: new Date(Date.now() + config.ai.cacheTtlSeconds * 1000),
           },
-          { upsert: true },
-        );
-      }
-      return { data, model_used: response.model_used, provider, task, cached: false, tokens: response.tokens };
-    } catch (error) {
-      const statusCode = error instanceof AIServiceError ? error.statusCode : undefined;
-      const detail = redact(error instanceof Error ? error.message : String(error), secrets());
-      await recordUsage({ task, provider, model, outcome: statusCode === 429 ? 'failure' : 'failure', latencyMs: Date.now() - started, statusCode, detail });
-      failures.push(`${provider}: ${detail}`);
-      console.warn(`AI provider ${provider} model ${model} failed (${error instanceof Error ? error.name : 'Error'}); trying next free candidate`);
+          $setOnInsert: { cache_key: key, hit_count: 0 },
+        },
+        { upsert: true },
+      );
     }
+    return result;
+  })();
+  inflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (inflight.get(key) === run) inflight.delete(key);
   }
-  throw new AIServiceError(redact(`No eligible free AI provider is available.${failures.length ? ' ' + failures.join(' | ') : ''}`, secrets()));
+}
+
+/** Backward-compatible facade returning (parsed_json, model_used). */
+export async function chatJson(
+  system: string, user: string,
+  options: { task?: string; validator?: (data: Record<string, unknown>) => void } = {},
+): Promise<[Record<string, unknown>, string]> {
+  const result = await chatJsonWithMeta(system, user, options);
+  return [result.data, result.model_used];
 }
 
 export async function getAiStatus(): Promise<Record<string, unknown>> {
@@ -220,31 +364,38 @@ export async function getAiStatus(): Promise<Record<string, unknown>> {
   const now = Date.now();
   let policyError = '';
   let routes: Record<string, string[]> = {};
-  try { routes = resolveRoutes(); } catch (error) { policyError = error instanceof Error ? error.message : 'AI policy error'; }
+  try {
+    enforcePaidCeiling();
+    routes = resolveRoutes();
+  } catch (error) {
+    policyError = error instanceof Error ? error.message : 'AI policy error';
+  }
   let freeModels: Record<string, string[]> = {};
   try { freeModels = freeModelSnapshot(); } catch { freeModels = {}; }
   const [states, usageRows, recentEvents] = await Promise.all([
     AIProviderState.find().lean(),
     AIUsageDaily.find({ day }).lean(),
-    AIUsageEvent.find({ outcome: { $nin: ['success', 'cache_hit'] } }).sort({ created_at: -1 }).limit(15).lean(),
+    AIUsageEvent.find({ outcome: { $in: ['failure', 'rate_limit', 'policy', 'quota_exceeded'] } })
+      .sort({ created_at: -1 }).limit(8).lean(),
   ]);
   const stateMap = new Map(states.map((s) => [s.provider, s]));
+  const rowFor = (provider: string, model: string) => usageRows.find((u) => u.provider === provider && u.model === model);
   const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
   const providers: Record<string, Record<string, unknown>> = {};
   for (const provider of SUPPORTED_PROVIDERS) {
     const state = stateMap.get(provider);
     const configured = providerConfigured(provider);
     const enabled = configured;
-    const providerRows = usageRows.filter((u) => u.provider === provider);
-    const used = providerRows.reduce((sum, u) => sum + (u.request_count || 0), 0);
-    const failed = providerRows.reduce((sum, u) => sum + (u.failed_count || 0), 0);
-    const limit = config.ai.providerDailyRequestLimit;
+    const verified = Boolean(state?.verified);
+    const providerRow = rowFor(provider, '*');
+    const used = Number(providerRow?.request_count || 0);
+    const failed = Number(providerRow?.failed_count || 0);
+    const limit = providerLimit(provider);
     const remaining = Math.max(0, limit - used);
     const circuitUntil = state?.circuit_open_until ? new Date(state.circuit_open_until) : null;
     const rateUntil = state?.rate_limited_until ? new Date(state.rate_limited_until) : null;
     const circuitOpen = Boolean(circuitUntil && circuitUntil.getTime() > now);
     const rateLimited = Boolean(rateUntil && rateUntil.getTime() > now);
-    const verified = Boolean(state?.verified);
     let label = 'available';
     if (!configured) label = 'unconfigured';
     else if (!enabled) label = 'disabled';
@@ -273,17 +424,16 @@ export async function getAiStatus(): Promise<Record<string, unknown>> {
       }
     } catch { /* skip ineligible route */ }
   }
-  const successes = states.filter((s) => s.last_success_at).sort((a, b) => new Date(b.last_success_at as Date).getTime() - new Date(a.last_success_at as Date).getTime());
+  const successes = states.filter((s) => s.last_success_at)
+    .sort((a, b) => new Date(b.last_success_at as Date).getTime() - new Date(a.last_success_at as Date).getTime());
   const latest = successes[0];
   const lastSuccess = latest ? {
     provider: latest.provider, model: latest.last_success_model, task: latest.last_success_task,
     at: iso(latest.last_success_at), latency_ms: latest.last_latency_ms || 0, tokens: latest.last_tokens || 0,
   } : null;
-  const globalRows = usageRows.filter((u) => u.provider === '*');
-  const sum = (key: 'request_count' | 'failed_count' | 'rate_limited_count' | 'fallback_count' | 'prompt_tokens' | 'completion_tokens' | 'total_tokens') =>
-    globalRows.reduce((total, row) => total + (row[key] || 0), 0);
+  const globalRow = rowFor('*', '*');
   const limit = config.ai.dailyRequestLimit;
-  const requests = sum('request_count');
+  const requests = Number(globalRow?.request_count || 0);
   return {
     primary_provider: primary || 'none',
     fallback_provider: fallback || 'none',
@@ -293,14 +443,21 @@ export async function getAiStatus(): Promise<Record<string, unknown>> {
       status_code: event.status_code ?? null, detail: event.detail, at: iso(event.created_at),
     })),
     usage: {
-      day, requests, failed: sum('failed_count'), rate_limited: sum('rate_limited_count'),
-      fallbacks: sum('fallback_count'), prompt_tokens: sum('prompt_tokens'),
-      completion_tokens: sum('completion_tokens'), total_tokens: sum('total_tokens'),
-      estimated_cost_inr: 0, local_daily_limit: limit, local_daily_remaining: Math.max(0, limit - requests),
+      day,
+      requests,
+      failed: Number(globalRow?.failed_count || 0),
+      rate_limited: Number(globalRow?.rate_limited_count || 0),
+      fallbacks: Number(globalRow?.fallback_count || 0),
+      prompt_tokens: Number(globalRow?.prompt_tokens || 0),
+      completion_tokens: Number(globalRow?.completion_tokens || 0),
+      total_tokens: Number(globalRow?.total_tokens || 0),
+      estimated_cost_inr: 0,
+      local_daily_limit: limit,
+      local_daily_remaining: Math.max(0, limit - requests),
     },
     providers, routes, free_models: freeModels, paid_usage_ceiling_inr: 0,
     prompt_version: config.ai.promptVersion, cache_enabled: config.ai.cacheEnabled,
     policy_error: policyError, usage_error: '',
-    notes: 'Free-only policy: paid models are rejected and the paid spend ceiling is INR 0. A provider is marked available only after a verified successful request. Provider quotas are not claimed where the provider does not expose them.',
+    notes: 'OpenCode Zen free-tier chat models are restricted to OpenCode clients and are not integrated. Provider quotas are not claimed where the provider does not expose them.',
   };
 }

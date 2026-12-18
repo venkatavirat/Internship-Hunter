@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import { config } from '../config/env.js';
+import { AIServiceError } from './ai/utils.js';
+import { chatJsonWithMeta } from './ai/service.js';
 
 export const WEIGHTS = {
   required_technical_skills: 35,
@@ -624,7 +627,7 @@ export function computeMatch(profile: Record<string, unknown>, job: Record<strin
   for (const p of relevantProjects.slice(0, 2)) evidence.push({ type: 'project', label: 'Relevant project evidence', value: p, source: 'candidate_projects_or_resume' });
   for (const e of relevantExperience.slice(0, 2)) evidence.push({ type: 'experience', label: 'Relevant experience evidence', value: e, source: 'candidate_experience_or_resume' });
   if (missingRequired.length) evidence.push({ type: 'gap', label: 'Missing required skills', value: missingRequired.slice(0, 10).join(', '), source: 'job_requirements_vs_candidate' });
-  if (missingPreferred.length) evidence.push({ type: 'gap', label: 'Missing preferred skills', value: missingPreferred.slice(0, 10).join(', '), source: 'job_requirements_vs_candidate' });
+  if (missingPreferred.length) evidence.push({ type: 'gap', label: 'Missing preferred skills', value: missingPreferred.slice(0, 10).join(', '), source: 'job_preferences_vs_candidate' });
   if (eligibilityConcerns.length) evidence.push({ type: 'eligibility', label: 'Eligibility concern', value: eligibilityConcerns[0], source: 'job_description' });
 
   return {
@@ -678,15 +681,18 @@ export function jobFingerprint(job: Record<string, unknown>): string {
   return crypto.createHash('sha256').update(stableJson(relevant)).digest('hex');
 }
 
-export function mergeAiExplanation(base: MatchResult, ai: { explanation?: string; evidence?: Array<{ label?: string; value?: string }> } | null): MatchResult {
+export function mergeAiExplanation(base: MatchResult, ai: Record<string, unknown> | null): MatchResult {
   if (!ai) return { ...base, ai_used: false };
+  validateAiExplanation(ai);
   const out: MatchResult = { ...base };
-  if (typeof ai.explanation === 'string' && ai.explanation.trim()) {
-    out.explanation = `${base.explanation} AI context: ${ai.explanation.replace(/\s+/g, ' ').trim().slice(0, 500)}`;
+  const aiExplanation = ai.explanation as string | undefined;
+  const aiEvidence = ai.evidence as Array<{ label?: string; value?: string }> | undefined;
+  if (typeof aiExplanation === 'string' && aiExplanation.trim()) {
+    out.explanation = `${base.explanation} AI context: ${aiExplanation.replace(/\s+/g, ' ').trim().slice(0, 500)}`;
   }
   const evidence = [...(out.evidence || [])];
-  if (Array.isArray(ai.evidence)) {
-    for (const item of ai.evidence.slice(0, 3)) {
+  if (Array.isArray(aiEvidence)) {
+    for (const item of aiEvidence.slice(0, 3)) {
       const label = String(item?.label || 'AI note').trim().slice(0, 80);
       const value = String(item?.value || '').trim().slice(0, 220);
       if (value) evidence.push({ type: 'ai_note', label, value, source: 'ai_explanation_non_authoritative' });
@@ -696,3 +702,149 @@ export function mergeAiExplanation(base: MatchResult, ai: { explanation?: string
   out.ai_used = true;
   return out;
 }
+
+export const AI_MATCH_SYSTEM = `You are assisting an internship matching engine.
+Return ONLY JSON. Do not invent candidate qualifications or job requirements.
+You may ONLY:
+- rewrite explanation clearly based on provided evidence
+- suggest eligibility concerns phrased as "Verify..." when evidence is uncertain
+- add short non-authoritative evidence notes
+You MUST NOT change scores, categories, weights, matched/missing skills, or claim facts not present.
+Schema:
+{
+  "explanation": "string",
+  "eligibility_concerns": ["string"],
+  "evidence": [{"label":"string","value":"string"}]
+}`;
+
+function validateAiExplanation(data: Record<string, unknown>): void {
+  const explanation = data.explanation;
+  const concerns = data.eligibility_concerns;
+  const evidence = data.evidence;
+  if (typeof explanation !== 'string' || explanation.length > 500) {
+    throw new AIServiceError('AI explanation response did not match the expected schema.');
+  }
+  if (!Array.isArray(concerns) || concerns.length > 5 || concerns.some((item) => typeof item !== 'string')) {
+    throw new AIServiceError('AI explanation response did not match the expected schema.');
+  }
+  if (!Array.isArray(evidence) || evidence.length > 3 || evidence.some((item) => (
+    !item || typeof item !== 'object'
+    || typeof (item as Record<string, unknown>).label !== 'string'
+    || typeof (item as Record<string, unknown>).value !== 'string'
+  ))) {
+    throw new AIServiceError('AI explanation response did not match the expected schema.');
+  }
+}
+
+/** Serialize like Python json.dumps(value, ensure_ascii=False) so prompts match the legacy service byte-for-byte. */
+export function pythonJsonDumps(value: unknown, path = ''): string {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'null';
+    // Python stores these fields as floats; float repr includes ".0" for whole numbers.
+    const pointsPath = path.endsWith('["points_earned"]');
+    if (pointsPath) {
+      if (value === 0) return '0';
+      return Number.isInteger(value) ? `${value}.0` : String(value);
+    }
+    if (/\["(overall|profile_completeness|job_completeness)"\]$/.test(path)) {
+      return Number.isInteger(value) ? `${value}.0` : String(value);
+    }
+    return String(value);
+  }
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((item, index) => pythonJsonDumps(item, `${path}[${index}]`)).join(', ')}]`;
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${JSON.stringify(k)}: ${pythonJsonDumps(v, `${path}[${JSON.stringify(k)}]`)}`);
+    return `{${entries.join(', ')}}`;
+  }
+  return JSON.stringify(String(value));
+}
+
+/** Best-effort AI explanation enhancement. Never fabricates scores; fails open to deterministic. */
+export async function maybeEnhanceWithAi(base: MatchResult, options: { profile: Record<string, unknown>; job: Record<string, unknown> }): Promise<MatchResult> {
+  const { profile, job } = options;
+  const hasAnyKey = Boolean(
+    config.ai.geminiApiKey
+    || (config.ai.openrouterApiKey && config.ai.openrouterEnabled)
+    || (config.ai.nvidiaApiKey && config.ai.nvidiaEnabled && config.ai.nvidiaFreeTierConfirmed)
+    || config.ai.ollamaEnabled
+    || (config.ai.litellmEnabled && config.ai.litellmMasterKey),
+  );
+  if (!hasAnyKey) {
+    return {
+      ...base,
+      ai_used: false,
+      ai_status: 'not_configured',
+      ai_note: 'Deterministic score shown. No free AI provider configured for explanation enhancement.',
+    };
+  }
+  const payload = {
+    deterministic_result: {
+      overall_score: base.overall_score,
+      match_category: base.match_category,
+      matching_skills: base.matching_skills,
+      missing_required_skills: base.missing_required_skills,
+      missing_preferred_skills: base.missing_preferred_skills,
+      relevant_projects: base.relevant_projects.slice(0, 3),
+      relevant_experience: base.relevant_experience.slice(0, 3),
+      eligibility_concerns: base.eligibility_concerns,
+      confidence: base.confidence,
+      score_breakdown: base.score_breakdown,
+    },
+    candidate_evidence: {
+      skills: profile.skills ?? '',
+      education: profile.education ?? '',
+      projects: profile.projects ?? '',
+      experience: profile.experience ?? '',
+      certifications: profile.certifications ?? '',
+      location_preference: profile.location ?? '',
+      interests: profile.interests ?? '',
+      resume_excerpt: String(profile.resume_text || '').slice(0, 2000),
+    },
+    job_evidence: {
+      title: job.title ?? '',
+      company: job.company ?? '',
+      location: job.location ?? '',
+      work_mode: job.work_mode ?? '',
+      required_skills: job.required_skills ?? [],
+      tags: job.tags ?? [],
+      description_excerpt: String(job.description || '').slice(0, 2500),
+    },
+    instruction: 'Do not invent facts. Keep explanation grounded in evidence above.',
+  };
+  try {
+    const result = await chatJsonWithMeta(AI_MATCH_SYSTEM, pythonJsonDumps(payload), {
+      task: 'job_candidate_matching',
+      validator: validateAiExplanation,
+    });
+    if (!result.data || typeof result.data !== 'object') {
+      throw new AIServiceError('AI explanation response did not match the expected schema.');
+    }
+    const ai = result.data as { explanation?: string; evidence?: Array<{ label?: string; value?: string }> };
+    const merged = mergeAiExplanation(base, ai);
+    merged.ai_provider = result.provider;
+    merged.ai_model = result.model_used;
+    merged.ai_status = 'used';
+    return merged;
+  } catch (error) {
+    if (error instanceof AIServiceError) {
+      return {
+        ...base,
+        ai_used: false,
+        ai_status: 'unavailable',
+        ai_note: `Deterministic score shown. AI explanation unavailable: ${error.message.slice(0, 180)}`,
+      };
+    }
+    return {
+      ...base,
+      ai_used: false,
+      ai_status: 'unavailable',
+      ai_note: `Deterministic score shown. AI explanation unavailable (${error instanceof Error ? error.name : 'Error'}).`,
+    };
+  }
+}
+
