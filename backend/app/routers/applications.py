@@ -237,7 +237,10 @@ def compute_application_stats(rows: list[Application], events: list[ApplicationE
     week_count = 0
     month_count = 0
     for row in rows:
-        rec_date = _record_date(row)
+        # "Applied" statistics must not count saved/interested rows just because they were created today.
+        rec_date = _parse_date_only(row.applied_date)
+        if rec_date is None and row.status in SUBMITTED_STATUSES:
+            rec_date = _record_date(row)
         if rec_date and rec_date >= week_start:
             week_count += 1
         if rec_date and rec_date >= month_start:
@@ -593,6 +596,16 @@ def update_application(
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     updates = payload.model_dump(exclude_unset=True)
+    nullable_fields = {"match_score"}
+    invalid_null_fields = sorted(
+        field for field, value in updates.items()
+        if value is None and field not in nullable_fields
+    )
+    if invalid_null_fields:
+        raise HTTPException(
+            status_code=422,
+            detail="These fields cannot be null: " + ", ".join(invalid_null_fields) + ".",
+        )
     if "origin" in updates:
         origin = (updates["origin"] or "").strip().lower()
         if origin not in {"manual", "discovery", "automation", "email", "csv"}:

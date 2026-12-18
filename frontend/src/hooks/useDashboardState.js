@@ -231,12 +231,21 @@ export function useDashboardState(setTab) {
     setAnalyzeResume('')
     setAnalyzeSkills('')
     setAnalyzeInterests('')
+    setResumeTargetRole('')
+    setResumeJd('')
+    setResumeText('')
+    setResumeFilename('')
+    setResumeStructured(null)
+    setResumePreview(null)
     setResumeResult(null)
+    setResumeMsg('')
+    setResumeErr('')
     setResumeVersions([])
     setResumeVersionsErr('')
     setResumeCompare(null)
     setResumeCompareLeft('')
     setResumeCompareRight('')
+    setResumeVersionSaving(false)
     setAutomation(null)
     setAutomationSettings(defaultAutomationSettings)
     setAutomationErr('')
@@ -256,13 +265,14 @@ export function useDashboardState(setTab) {
       || error?.status === 401
       || error?.message === 'Authentication required'
     if (needsAuth) {
+      resetPrivateState()
       setCurrentUser(null)
       setAuthPrompt('Sign in to access your saved profile, Job Fit analysis, and applications.')
       setAuthModalOpen(true)
       return
     }
     if (setError) setError(error.message)
-  }, [])
+  }, [resetPrivateState])
 
   useEffect(() => {
     const text = query.trim()
@@ -346,6 +356,7 @@ export function useDashboardState(setTab) {
     const epoch = authEpochRef.current
     try {
       const data = await api.getProfile()
+      if (epoch !== authEpochRef.current) return false
       const form = profileToForm(data)
       setProfile(form)
       matchRequestVersionRef.current += 1
@@ -386,11 +397,15 @@ export function useDashboardState(setTab) {
   }, [handleApiError])
 
   const loadSavedSearches = useCallback(async () => {
+    const epoch = authEpochRef.current
     try {
       const data = await api.listSavedSearches()
+      if (epoch !== authEpochRef.current) return false
       setSavedSearches(Array.isArray(data) ? data : [])
+      return true
     } catch (error) {
-      handleApiError(error, setJobsErr)
+      handleApiError(error, setJobsErr, epoch)
+      return false
     }
   }, [handleApiError])
 
@@ -442,6 +457,7 @@ export function useDashboardState(setTab) {
 
   async function completeSessionAuth(user) {
     authEpochRef.current += 1
+    resetPrivateState()
     setCurrentUser(user)
     setAuthModalOpen(false)
     setAuthPass('')
@@ -854,15 +870,19 @@ export function useDashboardState(setTab) {
   }
 
   const loadResumeVersions = useCallback(async () => {
+    const epoch = authEpochRef.current
     setResumeVersionsLoading(true)
     setResumeVersionsErr('')
     try {
       const data = await api.listResumeVersions()
+      if (epoch !== authEpochRef.current) return false
       setResumeVersions(Array.isArray(data) ? data : [])
+      return true
     } catch (error) {
-      handleApiError(error, setResumeVersionsErr)
+      handleApiError(error, setResumeVersionsErr, epoch)
+      return false
     } finally {
-      setResumeVersionsLoading(false)
+      if (epoch === authEpochRef.current) setResumeVersionsLoading(false)
     }
   }, [handleApiError])
 

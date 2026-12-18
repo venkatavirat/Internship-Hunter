@@ -1338,7 +1338,9 @@ async def sync_account(db: Session, account: EmailAccount, *, kind: str = "manua
                     run.failed += 1
                     logger.warning("Email processing failed (%s)", type(exc).__name__)
             account = db.query(EmailAccount).filter(EmailAccount.id == account_id).first()
-            if cursor:
+            # Keep the previous cursor when any message failed, so the next sync retries it
+            # instead of permanently skipping past an unprocessed message.
+            if cursor and run.failed == 0:
                 account.sync_cursor = cursor
                 account.sync_cursor_type = cursor_type
             account.last_sync_at = utcnow()

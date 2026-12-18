@@ -823,3 +823,57 @@ def test_refresh_token_and_scheduled_email_sync(monkeypatch):
     skipped = anon.post("/api/emails/sync-scheduled", headers={"X-Automation-Secret": "scheduler-secret-123"})
     assert skipped.status_code == 200
     assert skipped.json()["count"] == 0
+
+
+def test_sync_failure_does_not_advance_email_cursor(monkeypatch):
+    client = _new_client()
+    address = f"cursor-{uuid.uuid4().hex[:8]}@example.test"
+    account_id = _connect_account(client, monkeypatch, "gmail", address)
+    _patch_oauth(monkeypatch, _TEST_OAUTH_SETTINGS)
+
+    async def fake_refresh(db, account, force=False):
+        return "access-token"
+
+    good = _payload(
+        "cursor-good",
+        "Application update",
+        "Thanks for applying to CursorCo for the Software Intern position.",
+        sender="careers@cursorco.example",
+        received="2026-12-18T10:00:00Z",
+    )
+    bad = _payload(
+        "cursor-bad",
+        "Interview invitation",
+        "Interview invitation for Software Intern at CursorCo.",
+        sender="careers@cursorco.example",
+        received="2026-12-18T11:00:00Z",
+    )
+    state = {"fail": True}
+
+    async def fake_fetch(account, token, max_messages=None):
+        return [good, bad], "gmail_history", "999"
+
+    def flaky_process(db, user_id, account, payload):
+        if payload["provider_message_id"] == "cursor-bad" and state["fail"]:
+            raise RuntimeError("simulated processing failure")
+        return {"action": "ignored", "email_message": None, "application": None}
+
+    monkeypatch.setattr(email_service, "refresh_access_token", fake_refresh)
+    monkeypatch.setattr(email_service, "_fetch_with_retries", fake_fetch)
+    monkeypatch.setattr(email_service, "process_email_payload", flaky_process)
+
+    first = client.post(f"/api/emails/accounts/{account_id}/sync")
+    assert first.status_code == 200, first.text
+    assert first.json()["run"]["failed"] == 1
+    with SessionLocal() as db:
+        account = db.query(EmailAccount).filter(EmailAccount.id == account_id).first()
+        assert account.sync_cursor == ""
+
+    state["fail"] = False
+    second = client.post(f"/api/emails/accounts/{account_id}/sync")
+    assert second.status_code == 200, second.text
+    assert second.json()["run"]["failed"] == 0
+    with SessionLocal() as db:
+        account = db.query(EmailAccount).filter(EmailAccount.id == account_id).first()
+        assert account.sync_cursor == "999"
+        assert account.sync_cursor_type == "gmail_history"

@@ -1,8 +1,10 @@
 # Internship Hunter — Project Status
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
 This is the authoritative handoff document for Internship Hunter.
+
+> **2026-12-18 audit update:** The MERN migration was cancelled, PR #1 was closed, and the `feature/mern-migration` branch was deleted locally and remotely. The original React + Vite + FastAPI stack is retained. Verified audit fixes and regression tests are recorded in [`docs/AUDIT_2026-12-18.md`](AUDIT_2026-12-18.md). Production was not deployed or changed by this audit.
 
 ## Current production state
 
@@ -113,6 +115,8 @@ Exact setup steps:
 
 ## Remaining blockers and limitations
 
+See [`docs/AUDIT_2026-12-18.md`](AUDIT_2026-12-18.md) for the current issue checklist, audit fixes, and exact verification status.
+
 1. **Gmail/Outlook OAuth credentials are missing.** Live mailbox connection and sync remain unverified until the setup steps above are completed.
 2. **Distributed rate limiting:** login/registration limits are in-process. On Vercel serverless, multiple instances can have separate counters; a shared store (database/Redis) is needed for strict global limits. Login success/account lockout and IP trust behind proxies can be hardened further.
 3. **No separate CSRF token:** protection relies on `SameSite=Lax` and CORS allowed origins. A strict CSRF token flow is still optional hardening for high-risk cookie-authenticated mutations.
@@ -133,6 +137,7 @@ Exact setup steps:
 
 ## Recent commits
 
+- Pending audit-fix commit — documented in `docs/AUDIT_2026-12-18.md` (MERN cancellation cleanup, backend/frontend reliability and privacy fixes, regression tests)
 - `738ad72` — Process scheduled discovery for all users and harden auth and database startup
 - `41c1a0b` — Add final production handoff and verified scheduler status
 - `f30f03b` — Enforce secure session cookies in production

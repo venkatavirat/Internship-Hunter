@@ -214,6 +214,14 @@ def _ensure_match_result_schema(target_engine=None) -> None:
 
     # SQLite cannot drop the legacy global unique constraint. Rebuild table when present.
     legacy_global = "uq_match_result_cache_key" in unique_names or "sqlite_autoindex_match_results_1" in unique_names
+    if target_engine.dialect.name.startswith("postgresql") and "uq_match_result_cache_key" in unique_names:
+        # The pre-multi-user cache key was globally unique. Replace it with the per-user
+        # expression index below so different users can cache the same job/profile pair.
+        with target_engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE match_results DROP CONSTRAINT IF EXISTS uq_match_result_cache_key")
+            conn.exec_driver_sql("DROP INDEX IF EXISTS uq_match_result_cache_key")
+        unique_names.discard("uq_match_result_cache_key")
+        logger.info("Removed legacy global match cache uniqueness constraint.")
     if target_engine.dialect.name.startswith("sqlite") and legacy_global:
         with target_engine.begin() as conn:
             cols = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(match_results)").fetchall()]

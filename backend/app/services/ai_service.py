@@ -112,13 +112,15 @@ async def _execute(
         if not ai_policy.provider_configured(provider, settings):
             continue
 
+        later_providers: list[str] = []
+        for item in candidates[index + 1 :]:
+            try:
+                later_providers.append(ai_policy.parse_candidate(item)[0])
+            except AIServiceError:
+                continue
         has_fallback = any(
             ai_policy.provider_configured(other, settings)
-            for other in [
-                ai_policy.parse_candidate(item)[0]
-                for item in candidates[index + 1 :]
-                if "/" in item
-            ]
+            for other in later_providers
         )
 
         if provider == "openrouter":
@@ -310,10 +312,14 @@ async def chat_json_with_meta(
         if pending is not None and not pending.done():
             pending.set_result(result)
         return result
-    except Exception as exc:
+    except BaseException as exc:
         if pending is not None and not pending.done():
-            pending.set_exception(exc)
-            # Mark the leader's copy as observed; followers still receive it.
+            if isinstance(exc, Exception):
+                pending.set_exception(exc)
+            else:
+                # Leader cancellation/disconnect must wake duplicate waiters with a safe error.
+                pending.set_exception(AIServiceError("AI request was cancelled before completion"))
+            # Mark the leader's copy as observed; followers still receive the error/result.
             pending.exception()
         raise
     finally:

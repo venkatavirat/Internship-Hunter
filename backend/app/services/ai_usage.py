@@ -128,6 +128,10 @@ def _provider_limit(provider: str, settings: Any) -> int:
     return int(getattr(settings, "ai_provider_daily_request_limit", 100) or 100)
 
 
+class _QuotaDenied(Exception):
+    """Internal signal used to roll back a partially applied quota reservation."""
+
+
 class UsageManager:
     """Reserve and record AI usage without ever permitting paid models."""
 
@@ -158,6 +162,11 @@ class UsageManager:
         db = SessionLocal()
         try:
             with db.begin():
+                token_limit = int(getattr(settings, "ai_daily_token_limit", 0) or 0)
+                if token_limit > 0:
+                    global_row = db.get(AIUsageDaily, (day, GLOBAL_KEY[0], GLOBAL_KEY[1]))
+                    if global_row is not None and int(global_row.total_tokens or 0) >= token_limit:
+                        raise _QuotaDenied("Daily AI token limit reached")
                 global_limit = int(getattr(settings, "ai_daily_request_limit", 200) or 200)
                 if not _upsert_counter(
                     db,
@@ -167,7 +176,7 @@ class UsageManager:
                     limit=global_limit,
                     request_count=1,
                 ):
-                    return UsageReservation(False, "Daily AI request limit reached")
+                    raise _QuotaDenied("Daily AI request limit reached")
                 if not _upsert_counter(
                     db,
                     day=day,
@@ -176,7 +185,7 @@ class UsageManager:
                     limit=_provider_limit(provider, settings),
                     request_count=1,
                 ):
-                    return UsageReservation(False, f"{provider} daily request limit reached")
+                    raise _QuotaDenied(f"{provider} daily request limit reached")
                 _upsert_counter(
                     db,
                     day=day,
@@ -186,6 +195,9 @@ class UsageManager:
                     request_count=1,
                 )
             return UsageReservation(True)
+        except _QuotaDenied as exc:
+            # The transaction rolled back, so a denied request does not consume a quota slot.
+            return UsageReservation(False, str(exc))
         except Exception as exc:
             logger.warning("AI usage reservation failed (%s); failing closed", type(exc).__name__)
             return UsageReservation(False, "Usage tracking unavailable")

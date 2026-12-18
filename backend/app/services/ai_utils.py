@@ -115,6 +115,15 @@ async def _with_retries(
     """Retry transient failures with exponential backoff inside a request budget."""
     attempts = max(1, attempts)
     last: Exception | None = None
+
+    def _final_error(message: str, cause: Exception | None) -> AIServiceError:
+        error = AIServiceError(message)
+        status_code = getattr(cause, "status_code", None)
+        if status_code is not None:
+            # Preserve HTTP status (for example 429) so callers can apply rate-limit cooldowns.
+            error.status_code = status_code  # type: ignore[attr-defined]
+        return error
+
     for index in range(attempts):
         if _budget_exhausted(deadline):
             raise AIServiceError(f"{label} exceeded the request budget")
@@ -127,10 +136,10 @@ async def _with_retries(
         except httpx.TransportError as exc:
             last = AITransientError(f"network error ({type(exc).__name__})")
         if index + 1 >= attempts:
-            raise AIServiceError(f"{label} failed after {attempts} attempt(s): {last}") from last
+            raise _final_error(f"{label} failed after {attempts} attempt(s): {last}", last) from last
         wait = max(0.0, delay_seconds) * (2**index)
         if deadline is not None and asyncio.get_running_loop().time() + wait >= deadline:
-            raise AIServiceError(f"{label} request budget reached before retry") from last
+            raise _final_error(f"{label} request budget reached before retry", last) from last
         logger.warning("%s transient failure (%s), retrying in %.1fs", label, type(last).__name__, wait)
         await asyncio.sleep(wait)
-    raise AIServiceError(f"{label} failed: {type(last).__name__ if last else 'unknown error'}")
+    raise _final_error(f"{label} failed: {type(last).__name__ if last else 'unknown error'}", last)
