@@ -1,0 +1,119 @@
+# Independent MERN staging blueprint (Render). This does NOT reference or modify
+# the legacy Vercel production service, PostgreSQL database, or domain.
+# Create a new Blueprint in Render pointed at mern/render.yaml on feature/mern-migration.
+services:
+  - type: keyvalue
+    name: ih-mern-redis-staging
+    plan: starter
+    ipAllowList: []
+
+  - type: web
+    name: ih-mern-api-staging
+    runtime: docker
+    plan: starter
+    dockerContext: ./mern/backend
+    dockerfilePath: ./mern/backend/Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4100"
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: ih-mern-redis-staging
+          property: connectionString
+      - key: FRONTEND_ORIGINS
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: SESSION_COOKIE_SAMESITE
+        value: lax
+      - key: AUTOMATION_SECRET
+        generateValue: true
+      - key: EMAIL_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_ENABLED
+        value: "false"
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: OUTLOOK_CLIENT_ID
+        sync: false
+      - key: OUTLOOK_CLIENT_SECRET
+        sync: false
+      - key: OAUTH_REDIRECT_BASE
+        sync: false
+      - key: SOCKET_IO_ENABLED
+        value: "true"
+      - key: WORKER_ENABLED
+        value: "false"
+      - key: AUTH_DEMO_ENABLED
+        value: "false"
+
+  - type: worker
+    name: ih-mern-worker-staging
+    runtime: docker
+    plan: starter
+    dockerContext: ./mern/backend
+    dockerfilePath: ./mern/backend/Dockerfile
+    dockerCommand: node dist/src/workers/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: ih-mern-redis-staging
+          property: connectionString
+      - key: AUTOMATION_SECRET
+        fromService:
+          type: web
+          name: ih-mern-api-staging
+          envVarKey: AUTOMATION_SECRET
+      - key: EMAIL_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_ENABLED
+        value: "false"
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: OUTLOOK_CLIENT_ID
+        sync: false
+      - key: OUTLOOK_CLIENT_SECRET
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
+
+  - type: web
+    name: ih-mern-web-staging
+    runtime: static
+    rootDir: ./mern/frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_BASE
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

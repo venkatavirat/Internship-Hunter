@@ -138,3 +138,19 @@ Exact setup steps:
 - `f30f03b` — Enforce secure session cookies in production
 - `258b11f` — Fix tracker filter reset and add real-backend UI QA
 - `1ae32d2` — Add email-synced external applications, complete tracker, and automation sync
+
+---
+
+## MERN migration status (branch `feature/mern-migration`, NOT cut over)
+
+> The production status above describes the legacy FastAPI + PostgreSQL app and remains authoritative. Nothing below changes production.
+
+- **Branch:** `feature/mern-migration` (independent MERN app under `mern/`; `main` untouched).
+- **Implemented:** Express + TypeScript API, Mongoose models, auth/session/CSRF/rate limits, job discovery/search/saved searches, deterministic matching + free-only AI router (Gemini/OpenRouter/Ollama/LiteLLM), resume workspace, application tracker + CSV, Gmail/Outlook read-only OAuth + sync/classification/review queue, automation + BullMQ workers + execution locks, Socket.IO user-scoped realtime, PostgreSQL→MongoDB migration CLI (read-only dry-run default), Docker/Compose, Render staging blueprint, migration-specific GitHub workflow, React TypeScript frontend port.
+- **Tests (local):** backend 31 Vitest tests passing across 4 files (unit, API, migration, mocked providers), backend typecheck/build passing; frontend 8 Vitest tests passing, ESLint/typecheck/build passing.
+- **Migration:** tested on synthetic data + in-memory Mongo (idempotency/validation/legacy password rehash). Not run against real legacy PostgreSQL data; production DB untouched.
+- **Staging deployment:** blocked — no Render/MongoDB Atlas/Redis/provider credentials available; see `docs/mern/DEPLOYMENT_AND_STAGING.md`.
+- **Playwright E2E / live provider calls / Redis worker run:** not executed in this environment; clearly listed as limitations in `docs/mern/FEATURE_PARITY.md`.
+- **Docs:** `docs/mern/README.md` and linked architecture/schema/API/parity/audit/migration/deployment docs.
+- **Cutover:** not performed; requires explicit owner approval.
+

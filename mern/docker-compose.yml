@@ -1,0 +1,81 @@
+# Independent MERN development stack. Never points at the legacy PostgreSQL DB.
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - mern_mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - mern_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: production
+      PORT: "4100"
+      MONGODB_URI: mongodb://mongo:27017/internship_hunter_mern
+      REDIS_URL: redis://redis:6379
+      FRONTEND_ORIGINS: http://localhost:8080
+      FRONTEND_ORIGIN: http://localhost:8080
+      SESSION_COOKIE_SECURE: "false"
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4100:4100"
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    command: ["node", "dist/src/workers/index.js"]
+    env_file:
+      - ./backend/.env
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongo:27017/internship_hunter_mern
+      REDIS_URL: redis://redis:6379
+      FRONTEND_ORIGINS: http://localhost:8080
+      FRONTEND_ORIGIN: http://localhost:8080
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  mern_mongo_data:
+  mern_redis_data:

@@ -347,3 +347,45 @@ describe('profile and jobs endpoints', () => {
     expect(listAfter.body.total).toBeGreaterThan(0);
   });
 });
+
+describe('resume workspace and saved searches', () => {
+  it('extracts TXT resumes, saves and compares versions, previews, and isolates users', async () => {
+    const u = await registerUser('resume@example.com');
+    const extracted = await u.agent.post('/api/resume/extract').set(CSRF_HEADER, u.csrf).attach('file', Buffer.from('Jane Doe\nEmail: jane@example.com\nSkills: Python, React, SQL\nEducation: B.Tech Computer Science\nProjects: Built a React dashboard'), 'resume.txt');
+    expect(extracted.status).toBe(200);
+    expect(extracted.body.text).toContain('Jane Doe');
+    expect(extracted.body.structured).toBeTruthy();
+
+    const v1 = await u.agent.post('/api/resume/versions').set(CSRF_HEADER, u.csrf).send({ kind: 'master', label: 'Master resume', resume_text: 'Jane Doe\nSkills: Python, React', structured: { skills: ['Python', 'React'] } });
+    expect(v1.status).toBe(200);
+    const v2 = await u.agent.post('/api/resume/versions').set(CSRF_HEADER, u.csrf).send({ kind: 'tailored', label: 'Tailored SWE', resume_text: 'Jane Doe\nSkills: Python, React, SQL, TypeScript', tailored_summary: 'Focused on backend', suggested_bullets: ['Built APIs with Python'] });
+    expect(v2.status).toBe(200);
+    const list = await u.agent.get('/api/resume/versions');
+    expect(list.body.length).toBe(2);
+    const compare = await u.agent.get(`/api/resume/versions/compare?left_id=${v1.body.id}&right_id=${v2.body.id}`);
+    expect(compare.status).toBe(200);
+    expect(compare.body).toBeTruthy();
+    const preview = await u.agent.post('/api/resume/preview').set(CSRF_HEADER, u.csrf).send({ target_role: 'Software Engineer Intern' });
+    expect(preview.status).toBe(200);
+    expect(preview.body.sections || preview.body).toBeTruthy();
+
+    const other = await registerUser('resume2@example.com');
+    expect((await other.agent.get('/api/resume/versions')).body).toEqual([]);
+    expect((await other.agent.get(`/api/resume/versions/${v1.body.id}`)).status).toBe(404);
+  });
+
+  it('saves, updates and deletes per-user saved searches securely', async () => {
+    const u = await registerUser('search@example.com');
+    const created = await u.agent.post('/api/saved-searches').set(CSRF_HEADER, u.csrf).send({ name: 'Remote intern', query: 'software intern', filters: { work_mode: 'remote', sort: 'recent' } });
+    expect(created.status).toBe(200);
+    const list = await u.agent.get('/api/saved-searches');
+    expect(list.body.length).toBe(1);
+    expect(list.body[0].filters.work_mode).toBe('remote');
+    const updated = await u.agent.put(`/api/saved-searches/${created.body.id}`).set(CSRF_HEADER, u.csrf).send({ name: 'Updated', query: 'data intern', filters: { sort: 'recent' } });
+    expect(updated.status).toBe(200);
+    const other = await registerUser('search2@example.com');
+    expect((await other.agent.put(`/api/saved-searches/${created.body.id}`).set(CSRF_HEADER, other.csrf).send({ name: 'Hijack', query: 'x', filters: {} })).status).toBe(404);
+    expect((await u.agent.delete(`/api/saved-searches/${created.body.id}`).set(CSRF_HEADER, u.csrf)).status).toBe(200);
+    expect((await u.agent.get('/api/saved-searches')).body).toEqual([]);
+  });
+});

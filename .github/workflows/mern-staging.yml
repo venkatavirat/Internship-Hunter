@@ -1,0 +1,92 @@
+name: MERN migration checks and staging
+
+# Migration-specific workflow. It does not modify or replace the legacy
+# scheduled-discovery.yml workflow used by the production FastAPI/Vercel app.
+on:
+  push:
+    branches: [feature/mern-migration]
+    paths:
+      - 'mern/**'
+      - '.github/workflows/mern-staging.yml'
+  pull_request:
+    paths:
+      - 'mern/**'
+      - '.github/workflows/mern-staging.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '30 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend typecheck and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mern/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mern/backend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  frontend:
+    name: Frontend lint, typecheck, tests and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mern/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mern/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  staging-deploy:
+    name: Trigger independent MERN staging deploy
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/mern-migration'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to staging if configured
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.MERN_RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::notice::Independent MERN staging deploy skipped: secret MERN_RENDER_DEPLOY_HOOK is not configured. No production deployment was touched."
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK"
+
+  scheduled-automation:
+    name: Trigger scheduled MERN discovery and email sync
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call staging automation endpoints if configured
+        env:
+          MERN_AUTOMATION_URL: ${{ secrets.MERN_AUTOMATION_URL }}
+          MERN_AUTOMATION_SECRET: ${{ secrets.MERN_AUTOMATION_SECRET }}
+        run: |
+          if [ -z "$MERN_AUTOMATION_URL" ] || [ -z "$MERN_AUTOMATION_SECRET" ]; then
+            echo "::notice::Scheduled MERN automation skipped: MERN_AUTOMATION_URL and MERN_AUTOMATION_SECRET are not configured. BullMQ workers own in-stack schedules."
+            exit 0
+          fi
+          base="${MERN_AUTOMATION_URL%/}"
+          curl -fsS -X POST "$base/api/automation/run" -H "Content-Type: application/json" -H "X-Automation-Secret: $MERN_AUTOMATION_SECRET" -d '{}'
+          curl -fsS -X POST "$base/api/emails/sync-scheduled" -H "Content-Type: application/json" -H "X-Automation-Secret: $MERN_AUTOMATION_SECRET" -d '{}'

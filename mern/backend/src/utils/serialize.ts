@@ -1,9 +1,10 @@
+import mongoose from 'mongoose';
 import type { Types } from 'mongoose';
 
 export function idOf(value: unknown): string {
   if (!value) return '';
   if (typeof value === 'string') return value;
-  if (value instanceof (require('mongoose').Types.ObjectId)) return value.toString();
+  if (value instanceof mongoose.Types.ObjectId) return value.toString();
   if (typeof value === 'object' && '_id' in value) return String((value as { _id: unknown })._id);
   return String(value);
 }

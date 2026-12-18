@@ -249,3 +249,17 @@ npm run build
 - **Frontend chunk size:** Production Vite JS bundle (`dist/assets/index-*.js`) is ~522 kB minified (no dynamic route splitting configured yet).
 
 > Advisory notice: Match scores, skill gap suggestions, and tailored resume phrasing are advisory only. Review every claim and original job posting before applying.
+
+---
+
+## MERN migration branch (feature/mern-migration)
+
+> **Legacy application above is unchanged and remains the production source of truth.** The new MERN implementation lives independently under `mern/` and is documented in [`docs/mern/README.md`](docs/mern/README.md).
+
+- **Backend:** Express + TypeScript (`mern/backend`) — MongoDB/Mongoose, Zod, session auth + CSRF + rate limits, deterministic matching + free-only AI fallback, resume workspace, tracker + CSV, read-only Gmail/Outlook OAuth, automation with BullMQ/Redis workers, Socket.IO user rooms, PostgreSQL→Mongo migration CLI.
+- **Frontend:** React + TypeScript + Vite (`mern/frontend`) preserving the existing UI, with centralized API client + CSRF header and realtime refresh hook.
+- **Local stack:** `docker compose -f mern/docker-compose.yml up --build`.
+- **Tests:** backend `npm test` (Vitest + in-memory MongoDB, mocked external providers), frontend `npm run lint && npm run typecheck && npm test && npm run build`.
+- **Deployment:** independent Render blueprint (`mern/render.yaml`) and migration-specific workflow (`.github/workflows/mern-staging.yml`); staging is blocked pending external credentials — see `docs/mern/DEPLOYMENT_AND_STAGING.md`.
+- **Docs:** architecture, MongoDB schema, API, feature parity checklist, security/performance audit, migration guide, deployment guide under `docs/mern/`.
+
