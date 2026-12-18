@@ -6,6 +6,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models.auth_schemas import AuthResponse, AuthStatusResponse, LoginRequest, RegisterRequest, UserOut
 from ..models.db_models import User, utcnow
+from ..services import rate_limit
 from ..services.auth_service import (
     authenticate_user,
     clear_session_cookie,
@@ -20,6 +21,25 @@ from ..services.auth_service import (
 )
 
 router = APIRouter()
+
+LOGIN_MAX_FAILURES = 8
+LOGIN_WINDOW_SECONDS = 15 * 60
+REGISTER_MAX_ATTEMPTS = 30
+REGISTER_WINDOW_SECONDS = 60 * 60
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_rate_limit(key: str, *, limit: int, window_seconds: float, message: str) -> None:
+    wait = rate_limit.retry_after(key, limit=limit, window_seconds=window_seconds)
+    if wait is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=message,
+            headers={"Retry-After": str(wait)},
+        )
 
 
 def _user_out(user: User) -> UserOut:
@@ -66,8 +86,16 @@ def demo_login(response: Response, request: Request, db: Session = Depends(get_d
 def register(payload: RegisterRequest, response: Response, request: Request, db: Session = Depends(get_db)) -> AuthResponse:
     settings = get_settings()
     email = normalize_email(str(payload.email))
+    register_key = f"register:{_client_ip(request)}"
+    _enforce_rate_limit(
+        register_key,
+        limit=REGISTER_MAX_ATTEMPTS,
+        window_seconds=REGISTER_WINDOW_SECONDS,
+        message="Too many registration attempts. Try again later.",
+    )
     if get_user_by_email(db, email):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
+    rate_limit.record_attempt(register_key, window_seconds=REGISTER_WINDOW_SECONDS)
     user = create_user(db, email=email, password=payload.password, role="user")
     token = create_session(db, user_id=user.id, settings=settings, user_agent=request.headers.get("user-agent"), ip=request.client.host if request.client else None)
     db.commit()
@@ -79,10 +107,20 @@ def register(payload: RegisterRequest, response: Response, request: Request, db:
 @router.post("/auth/login", response_model=AuthResponse)
 def login(payload: LoginRequest, response: Response, request: Request, db: Session = Depends(get_db)) -> AuthResponse:
     settings = get_settings()
+    normalized_email = normalize_email(str(payload.email))
+    login_key = f"login:{_client_ip(request)}:{normalized_email}"
+    _enforce_rate_limit(
+        login_key,
+        limit=LOGIN_MAX_FAILURES,
+        window_seconds=LOGIN_WINDOW_SECONDS,
+        message="Too many failed login attempts. Try again later.",
+    )
     user = authenticate_user(db, email=str(payload.email), password=payload.password)
     if not user:
         db.commit()
+        rate_limit.record_attempt(login_key, window_seconds=LOGIN_WINDOW_SECONDS)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    rate_limit.clear(login_key)
     token = create_session(db, user_id=user.id, settings=settings, user_agent=request.headers.get("user-agent"), ip=request.client.host if request.client else None)
     db.commit()
     db.refresh(user)

@@ -802,3 +802,4 @@ class AutomationRunRequest(BaseModel):
 class AutomationRunResult(BaseModel):
     run: AutomationRunOut
     status: AutomationStatusOut
+    runs: list[AutomationRunOut] = Field(default_factory=list)

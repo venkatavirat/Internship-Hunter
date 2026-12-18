@@ -937,6 +937,18 @@ def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_setti
         'mode': 'manual_review_only',
     }
 
+    # Isolate this single-user test from settings created by earlier tests.
+    from app.db import SessionLocal as _SessionLocal
+    from app.models.db_models import AutomationSettings as _AutomationSettings
+    with _SessionLocal() as _db:
+        for _row in _db.query(_AutomationSettings).all():
+            _row.enabled = False
+            _row.paused = False
+            _row.emergency_stop = False
+            _row.schedule_frequency = 'manual'
+            _db.add(_row)
+        _db.commit()
+
     assert anon.get('/api/automation/status', headers=scheduler_headers).status_code == 401
     assert anon.post('/api/automation/run', json={'query': 'intern', 'limit': 1}).status_code == 401
     assert anon.post(

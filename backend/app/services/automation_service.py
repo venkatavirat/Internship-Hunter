@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from dataclasses import dataclass
@@ -386,7 +387,154 @@ def _build_selection_reason(
     return " · ".join(parts)
 
 
+_RUN_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def _user_run_lock(user_key: int) -> asyncio.Lock:
+    lock = _RUN_LOCKS.get(user_key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _RUN_LOCKS[user_key] = lock
+    return lock
+
+
 async def run_discovery_and_automation(
+    db: Session,
+    *,
+    query: str,
+    limit: int,
+    kind: str = "manual",
+    user_id: int | None = None,
+) -> AutomationRun:
+    """Run discovery for one user with an in-process lock and duplicate guard."""
+    settings = get_or_create_settings(db, user_id=user_id)
+    effective_user_id = user_id if user_id is not None else settings.user_id
+    lock_key = effective_user_id if effective_user_id is not None else 0
+    lock = _user_run_lock(lock_key)
+    if lock.locked():
+        dup_run = AutomationRun(
+            user_id=effective_user_id,
+            kind=kind,
+            status="skipped",
+            message="Skipped duplicate run: another run is already in progress.",
+            finished_at=utcnow(),
+        )
+        db.add(dup_run)
+        db.commit()
+        db.refresh(dup_run)
+        log_event(db, run_id=dup_run.id, level="warning", event="duplicate_run_skipped", message=dup_run.message, user_id=effective_user_id)
+        return dup_run
+    async with lock:
+        return await _run_discovery_locked(db, query=query, limit=limit, kind=kind, user_id=user_id)
+
+
+async def run_scheduled_discovery_for_all_users(
+    db: Session,
+    *,
+    query: str,
+    limit: int,
+) -> list[AutomationRun]:
+    """Run scheduled discovery for every user that has automation settings.
+
+    Each user is processed in an isolated run. A failure for one user is recorded
+    on that user's run and does not stop the remaining users.
+    """
+    settings_rows = (
+        db.query(AutomationSettings)
+        .filter(
+            AutomationSettings.enabled.is_(True),
+            AutomationSettings.paused.is_(False),
+            AutomationSettings.emergency_stop.is_(False),
+        )
+        .order_by(AutomationSettings.id.asc())
+        .all()
+    )
+    # Keep a clear skipped record for the scheduler when nobody is eligible.
+    if not settings_rows:
+        latest = (
+            db.query(AutomationSettings)
+            .order_by(AutomationSettings.updated_at.desc(), AutomationSettings.id.asc())
+            .first()
+        )
+        settings_rows = [latest if latest else get_or_create_settings(db, user_id=None)]
+    runs: list[AutomationRun] = []
+    for settings_row in settings_rows:
+        owner_id = settings_row.user_id
+        try:
+            run = await run_discovery_and_automation(
+                db,
+                query=query,
+                limit=limit,
+                kind="scheduled",
+                user_id=owner_id,
+            )
+        except Exception as exc:
+            db.rollback()
+            run = AutomationRun(
+                user_id=owner_id,
+                kind="scheduled",
+                status="failed",
+                failed=1,
+                message=f"Run failed: {type(exc).__name__}",
+                finished_at=utcnow(),
+            )
+            db.add(run)
+            db.commit()
+            db.refresh(run)
+            try:
+                log_event(db, run_id=run.id, level="error", event="failed", message=run.message, user_id=owner_id)
+            except Exception:
+                db.rollback()
+        runs.append(run)
+    return runs
+
+
+def summarize_scheduled_runs(runs: list[AutomationRun]) -> dict:
+    """Build a scheduler-safe summary for one or many per-user runs."""
+    if len(runs) == 1:
+        run = runs[0]
+        return {
+            "id": run.id,
+            "kind": run.kind,
+            "status": run.status,
+            "discovered": run.discovered,
+            "evaluated": run.evaluated,
+            "queued": run.queued,
+            "submitted": run.submitted,
+            "failed": run.failed,
+            "message": run.message,
+            "created_at": run.created_at,
+            "finished_at": run.finished_at,
+        }
+    statuses = [run.status for run in runs]
+    if all(status == "failed" for status in statuses):
+        summary_status = "failed"
+    elif all(status == "skipped" for status in statuses):
+        summary_status = "skipped"
+    elif all(status in {"skipped", "stopped"} for status in statuses):
+        summary_status = "stopped" if "stopped" in statuses else "skipped"
+    else:
+        summary_status = "completed"
+    completed = statuses.count("completed")
+    failed = statuses.count("failed")
+    skipped = len(statuses) - completed - failed
+    last = runs[-1]
+    return {
+        "id": last.id,
+        "kind": "scheduled",
+        "status": summary_status,
+        "discovered": sum(run.discovered for run in runs),
+        "evaluated": sum(run.evaluated for run in runs),
+        "queued": sum(run.queued for run in runs),
+        "submitted": sum(run.submitted for run in runs),
+        "failed": sum(run.failed for run in runs),
+        "message": f"Processed {len(runs)} users: {completed} completed, {failed} failed, {skipped} skipped/stopped.",
+        "created_at": runs[0].created_at,
+        "finished_at": last.finished_at,
+    }
+
+
+async def _run_discovery_locked(
     db: Session,
     *,
     query: str,

@@ -1,8 +1,9 @@
 from collections.abc import Generator
 import logging
 from pathlib import Path
+import threading
 
-from sqlalchemy import create_engine, event, inspect, make_url
+from sqlalchemy import create_engine, event, inspect, make_url, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -369,12 +370,11 @@ def _ensure_automation_columns(target_engine=None) -> None:
             conn.exec_driver_sql(stmt)
 
 
-def init_db() -> None:
-    if not get_settings().db_auto_create:
-        return
-    # Import models so metadata is registered.
-    from .models import db_models  # noqa: F401
+_INIT_LOCK = threading.Lock()
+_PG_INIT_ADVISORY_LOCK_ID = 738291640
 
+
+def _init_db_locked() -> None:
     Base.metadata.create_all(bind=engine)
     _ensure_job_listing_columns()
     _ensure_user_ownership_columns()
@@ -392,3 +392,22 @@ def init_db() -> None:
                 ensure_demo_user(db, settings)
     except Exception:
         logger.exception("Auth seed/orphan attachment step failed")
+
+
+def init_db() -> None:
+    if not get_settings().db_auto_create:
+        return
+    # Import models so metadata is registered.
+    from .models import db_models  # noqa: F401
+
+    with _INIT_LOCK:
+        if engine.dialect.name.startswith("postgresql"):
+            # Serialize additive schema setup across concurrent serverless cold starts.
+            with engine.connect() as lock_conn:
+                lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": _PG_INIT_ADVISORY_LOCK_ID})
+                try:
+                    _init_db_locked()
+                finally:
+                    lock_conn.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _PG_INIT_ADVISORY_LOCK_ID})
+        else:
+            _init_db_locked()

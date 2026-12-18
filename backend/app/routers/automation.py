@@ -22,6 +22,8 @@ from ..services.automation_service import (
     get_or_create_settings,
     log_event,
     run_discovery_and_automation,
+    run_scheduled_discovery_for_all_users,
+    summarize_scheduled_runs,
     validate_timezone,
 )
 
@@ -72,10 +74,19 @@ async def automation_run(
     db: Session = Depends(get_db),
 ):
     scheduled, user = access
+    if scheduled:
+        runs = await run_scheduled_discovery_for_all_users(db, query=payload.query, limit=payload.limit)
+        summary = summarize_scheduled_runs(runs)
+        if len(runs) == 1 and runs[0].user_id is not None:
+            status = build_status(db, user_id=runs[0].user_id)
+            runs_out = [runs[0]]
+        else:
+            status = build_status(db, user_id=None)
+            runs_out = runs
+        return {'run': summary, 'status': status, 'runs': runs_out}
     user_id = user.id if user is not None else None
-    kind = 'scheduled' if scheduled else 'manual'
-    run = await run_discovery_and_automation(db, query=payload.query, limit=payload.limit, kind=kind, user_id=user_id)
-    return {'run': run, 'status': build_status(db, user_id=user_id)}
+    run = await run_discovery_and_automation(db, query=payload.query, limit=payload.limit, kind='manual', user_id=user_id)
+    return {'run': run, 'status': build_status(db, user_id=user_id), 'runs': [run]}
 
 
 @router.post('/automation/stop', response_model=AutomationSettingsOut)
