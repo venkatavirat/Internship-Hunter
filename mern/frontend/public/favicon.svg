@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Internship Hunter mark">
+  <rect width="64" height="64" rx="16" fill="#1F6A5A" />
+  <path d="M19 44V20h19v7H27v4h9v7h-9v6z" fill="#FFFFFF" />
+  <path d="M42 20h7v24h-7z" fill="#BFE3D8" />
+</svg>

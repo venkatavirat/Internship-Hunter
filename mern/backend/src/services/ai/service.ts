@@ -217,40 +217,90 @@ export async function chatJsonWithMeta(
 
 export async function getAiStatus(): Promise<Record<string, unknown>> {
   const day = today();
-  const states = await AIProviderState.find().lean();
+  const now = Date.now();
+  let policyError = '';
+  let routes: Record<string, string[]> = {};
+  try { routes = resolveRoutes(); } catch (error) { policyError = error instanceof Error ? error.message : 'AI policy error'; }
+  let freeModels: Record<string, string[]> = {};
+  try { freeModels = freeModelSnapshot(); } catch { freeModels = {}; }
+  const [states, usageRows, recentEvents] = await Promise.all([
+    AIProviderState.find().lean(),
+    AIUsageDaily.find({ day }).lean(),
+    AIUsageEvent.find({ outcome: { $nin: ['success', 'cache_hit'] } }).sort({ created_at: -1 }).limit(15).lean(),
+  ]);
   const stateMap = new Map(states.map((s) => [s.provider, s]));
-  const usage = await AIUsageDaily.find({ day }).lean();
-  const providers: Record<string, unknown> = {};
+  const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
+  const providers: Record<string, Record<string, unknown>> = {};
   for (const provider of SUPPORTED_PROVIDERS) {
     const state = stateMap.get(provider);
     const configured = providerConfigured(provider);
-    const providerUsage = usage.filter((u) => u.provider === provider);
+    const enabled = configured;
+    const providerRows = usageRows.filter((u) => u.provider === provider);
+    const used = providerRows.reduce((sum, u) => sum + (u.request_count || 0), 0);
+    const failed = providerRows.reduce((sum, u) => sum + (u.failed_count || 0), 0);
+    const limit = config.ai.providerDailyRequestLimit;
+    const remaining = Math.max(0, limit - used);
+    const circuitUntil = state?.circuit_open_until ? new Date(state.circuit_open_until) : null;
+    const rateUntil = state?.rate_limited_until ? new Date(state.rate_limited_until) : null;
+    const circuitOpen = Boolean(circuitUntil && circuitUntil.getTime() > now);
+    const rateLimited = Boolean(rateUntil && rateUntil.getTime() > now);
+    const verified = Boolean(state?.verified);
+    let label = 'available';
+    if (!configured) label = 'unconfigured';
+    else if (!enabled) label = 'disabled';
+    else if (rateLimited) label = 'rate_limited';
+    else if (circuitOpen) label = 'circuit_open';
+    else if (remaining <= 0) label = 'quota_exceeded';
+    else if (!verified) label = 'unverified';
     providers[provider] = {
-      configured,
-      available: Boolean(state?.verified),
-      verified: Boolean(state?.verified),
-      circuit_open: Boolean(state?.circuit_open_until && new Date(state.circuit_open_until).getTime() > Date.now()),
-      last_success_at: state?.last_success_at || null,
-      last_success_model: state?.last_success_model || '',
-      last_latency_ms: state?.last_latency_ms || 0,
-      last_error: state?.last_error || '',
-      requests_today: providerUsage.reduce((sum, u) => sum + u.request_count, 0),
-      tokens_today: providerUsage.reduce((sum, u) => sum + u.total_tokens, 0),
+      configured, enabled, verified, available: label === 'available', state: label,
+      models: freeModels[provider] || [],
+      local_daily: { requests: used, failed, remaining, limit },
+      provider_quota: 'not exposed by provider; local safeguard shown',
+      last_success_at: iso(state?.last_success_at), last_success_model: state?.last_success_model || '',
+      last_success_task: state?.last_success_task || '', last_error_at: iso(state?.last_error_at),
+      last_error: state?.last_error || '', circuit_open_until: iso(circuitUntil), rate_limited_until: iso(rateUntil),
     };
   }
-  const primary = SUPPORTED_PROVIDERS.find((p) => (providers[p] as { available: boolean }).available)
-    || SUPPORTED_PROVIDERS.find((p) => (providers[p] as { configured: boolean }).configured)
-    || 'none';
-  const globalUsage = usage.filter((u) => u.provider === '*');
+  let primary = '';
+  let fallback = '';
+  for (const candidate of routes.job_description_analysis || []) {
+    try {
+      const [provider] = parseCandidate(candidate);
+      if (providers[provider]?.available) {
+        if (!primary) primary = provider;
+        else if (!fallback) { fallback = provider; break; }
+      }
+    } catch { /* skip ineligible route */ }
+  }
+  const successes = states.filter((s) => s.last_success_at).sort((a, b) => new Date(b.last_success_at as Date).getTime() - new Date(a.last_success_at as Date).getTime());
+  const latest = successes[0];
+  const lastSuccess = latest ? {
+    provider: latest.provider, model: latest.last_success_model, task: latest.last_success_task,
+    at: iso(latest.last_success_at), latency_ms: latest.last_latency_ms || 0, tokens: latest.last_tokens || 0,
+  } : null;
+  const globalRows = usageRows.filter((u) => u.provider === '*');
+  const sum = (key: 'request_count' | 'failed_count' | 'rate_limited_count' | 'fallback_count' | 'prompt_tokens' | 'completion_tokens' | 'total_tokens') =>
+    globalRows.reduce((total, row) => total + (row[key] || 0), 0);
+  const limit = config.ai.dailyRequestLimit;
+  const requests = sum('request_count');
   return {
-    providers,
-    primary_provider: primary,
-    paid_usage_ceiling_inr: 0,
-    daily_request_limit: config.ai.dailyRequestLimit,
-    daily_token_limit: config.ai.dailyTokenLimit,
-    requests_today: globalUsage.reduce((sum, u) => sum + u.request_count, 0),
-    tokens_today: globalUsage.reduce((sum, u) => sum + u.total_tokens, 0),
-    cache_enabled: config.ai.cacheEnabled,
-    policy_note: 'Free-only policy. Paid models are rejected. A provider is available only after a successful request.',
+    primary_provider: primary || 'none',
+    fallback_provider: fallback || 'none',
+    last_successful_request: lastSuccess,
+    recent_errors: recentEvents.map((event) => ({
+      provider: event.provider, model: event.model, task: event.task, outcome: event.outcome,
+      status_code: event.status_code ?? null, detail: event.detail, at: iso(event.created_at),
+    })),
+    usage: {
+      day, requests, failed: sum('failed_count'), rate_limited: sum('rate_limited_count'),
+      fallbacks: sum('fallback_count'), prompt_tokens: sum('prompt_tokens'),
+      completion_tokens: sum('completion_tokens'), total_tokens: sum('total_tokens'),
+      estimated_cost_inr: 0, local_daily_limit: limit, local_daily_remaining: Math.max(0, limit - requests),
+    },
+    providers, routes, free_models: freeModels, paid_usage_ceiling_inr: 0,
+    prompt_version: config.ai.promptVersion, cache_enabled: config.ai.cacheEnabled,
+    policy_error: policyError, usage_error: '',
+    notes: 'Free-only policy: paid models are rejected and the paid spend ceiling is INR 0. A provider is marked available only after a verified successful request. Provider quotas are not claimed where the provider does not expose them.',
   };
 }

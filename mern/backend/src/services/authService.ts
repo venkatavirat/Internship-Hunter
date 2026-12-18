@@ -4,23 +4,29 @@ import { config, demoLoginEnabled } from '../config/env.js';
 import { Profile, User, UserSession, type UserDoc } from '../models/index.js';
 
 export const PASSWORD_ITERATIONS = 210_000;
+export const LEGACY_PASSWORD_ITERATIONS = 200_000;
 
 export function normalizeEmail(email: string): string {
   return (email || '').trim().toLowerCase();
 }
 
-export function hashPassword(password: string, saltHex?: string): { hash: string; salt: string } {
+export function hashPassword(password: string, saltHex?: string, iterations = PASSWORD_ITERATIONS): { hash: string; salt: string } {
   const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(16);
-  const hash = crypto.pbkdf2Sync(password, salt, PASSWORD_ITERATIONS, 32, 'sha256').toString('hex');
+  const hash = crypto.pbkdf2Sync(password, salt, iterations, 32, 'sha256').toString('hex');
   return { hash, salt: salt.toString('hex') };
 }
 
+function digestMatches(candidateHex: string, hashHex: string): boolean {
+  const a = Buffer.from(candidateHex, 'hex');
+  const b = Buffer.from(hashHex, 'hex');
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+
+/** Verifies current hashes and legacy FastAPI PBKDF2 hashes (200k iterations) migrated from PostgreSQL. */
 export function verifyPassword(password: string, hash: string, saltHex: string): boolean {
   if (!hash || !saltHex) return false;
-  const candidate = hashPassword(password, saltHex).hash;
-  const a = Buffer.from(candidate, 'hex');
-  const b = Buffer.from(hash, 'hex');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (digestMatches(hashPassword(password, saltHex).hash, hash)) return true;
+  return digestMatches(hashPassword(password, saltHex, LEGACY_PASSWORD_ITERATIONS).hash, hash);
 }
 
 export function sha256(value: string): string {
@@ -58,6 +64,12 @@ export async function authenticateUser(email: string, password: string) {
   const user = await User.findOne({ email: normalized });
   if (!user || !user.is_active) return null;
   if (!verifyPassword(password, user.password_hash || '', user.password_salt || '')) return null;
+  // Upgrade migrated legacy hashes to the current iteration count on successful login.
+  if (!digestMatches(hashPassword(password, user.password_salt || '').hash, user.password_hash || '')) {
+    const upgraded = hashPassword(password);
+    user.password_hash = upgraded.hash;
+    user.password_salt = upgraded.salt;
+  }
   user.last_login_at = new Date();
   await user.save();
   return user;

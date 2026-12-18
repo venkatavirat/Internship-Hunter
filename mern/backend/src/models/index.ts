@@ -634,6 +634,7 @@ export interface AutomationLogDoc {
   job_key: string;
   created_at: Date;
   updated_at: Date;
+  legacy_id?: number | null;
 }
 const automationLogSchema = new S<AutomationLogDoc>({
   user_id: { type: S.Types.ObjectId, ref: 'User', default: null },
@@ -642,6 +643,7 @@ const automationLogSchema = new S<AutomationLogDoc>({
   event: { type: String, default: '' },
   message: { type: String, default: '' },
   job_key: { type: String, default: '' },
+  legacy_id: { type: Number, default: null },
 }, { ...timestamps, collection: 'automation_logs' });
 automationLogSchema.index({ user_id: 1, created_at: -1 });
 export const AutomationLog = mongoose.models.AutomationLog as Model<AutomationLogDoc> || mongoose.model<AutomationLogDoc>('AutomationLog', automationLogSchema);
@@ -741,6 +743,7 @@ export interface AIUsageEventDoc {
   detail: string;
   created_at: Date;
   updated_at: Date;
+  legacy_id?: number | null;
 }
 const aiUsageEventSchema = new S<AIUsageEventDoc>({
   task: { type: String, default: '' },
@@ -754,6 +757,7 @@ const aiUsageEventSchema = new S<AIUsageEventDoc>({
   total_tokens: { type: Number, default: 0 },
   estimated_cost_inr: { type: Number, default: 0 },
   detail: { type: String, default: '' },
+  legacy_id: { type: Number, default: null },
   created_at: { type: Date, default: () => new Date() },
 }, { collection: 'ai_usage_events', timestamps: { createdAt: 'created_at', updatedAt: false } });
 aiUsageEventSchema.index({ created_at: -1 });

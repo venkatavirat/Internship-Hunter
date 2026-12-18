@@ -7,6 +7,7 @@ import {
 import { addApplicationEvent, shouldAdvanceStatus } from './applicationService.js';
 import { classifyEmail, type EmailClassification } from './emailClassifier.js';
 import { normalizeUrl } from './jobSources.js';
+import { emitToUser } from './realtime.js';
 import { decryptSecret, encryptSecret, encryptionConfigured } from './tokenCrypto.js';
 
 export const GMAIL_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly'];
@@ -650,6 +651,12 @@ export async function syncAccount(accountDoc: any, kind = 'manual', userIdForRun
     await lock.release();
   }
   const finished = await EmailSyncRun.findById(run._id).lean();
+  if (finished && account.user_id) {
+    emitToUser(String(account.user_id), 'email:sync_completed', {
+      run_id: String(finished._id), account_id: String(account._id), status: finished.status,
+      fetched: finished.fetched, review_items: finished.review_items,
+    });
+  }
   return finished as Record<string, any>;
 }
 
@@ -681,6 +688,8 @@ export async function buildEmailOverview(userId: string) {
       linked_applications: linked,
     },
     needs_review_count: pendingCount,
+    email_sync_enabled: Boolean(settings?.email_sync_enabled),
+    email_sync_frequency: settings?.email_sync_frequency || 'every_6h',
     settings: {
       email_sync_enabled: Boolean(settings?.email_sync_enabled),
       email_sync_frequency: settings?.email_sync_frequency || 'every_6h',

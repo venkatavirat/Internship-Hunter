@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Internship Hunter open graph image">
+  <rect width="1200" height="630" fill="#F7F7F5" />
+  <rect x="72" y="72" width="1056" height="486" rx="24" fill="#FFFFFF" stroke="#E4E2DC" stroke-width="2" />
+  <rect x="112" y="112" width="48" height="48" rx="12" fill="#1F6A5A" />
+  <path d="M123 147v-24h20v7h-12v4h9v7h-9v6z" fill="#FFFFFF" />
+  <text x="176" y="146" fill="#111110" font-family="Manrope, Arial, sans-serif" font-size="30" font-weight="600">Internship Hunter</text>
+  <text x="112" y="252" fill="#111110" font-family="Manrope, Arial, sans-serif" font-size="60" font-weight="600">Find the right internships</text>
+  <text x="112" y="324" fill="#111110" font-family="Manrope, Arial, sans-serif" font-size="60" font-weight="600">and know why they fit</text>
+  <text x="112" y="396" fill="#5F625D" font-family="Manrope, Arial, sans-serif" font-size="28">Discover roles, analyze fit, tailor your resume, track applications.</text>
+  <rect x="112" y="456" width="250" height="56" rx="12" fill="#1F6A5A" />
+  <text x="146" y="492" fill="#FFFFFF" font-family="Manrope, Arial, sans-serif" font-size="24" font-weight="600">Open the workspace</text>
+  <text x="900" y="530" fill="#5F625D" font-family="Manrope, Arial, sans-serif" font-size="22">Free public job sources</text>
+</svg>
