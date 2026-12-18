@@ -137,7 +137,7 @@ See [`docs/AUDIT_2026-12-18.md`](AUDIT_2026-12-18.md) for the current issue chec
 
 ## Recent commits
 
-- Pending audit-fix commit — documented in `docs/AUDIT_2026-12-18.md` (MERN cancellation cleanup, backend/frontend reliability and privacy fixes, regression tests)
+- `8766513` — Fix audited backend and frontend issues and add regression tests (details in `docs/AUDIT_2026-12-18.md`)
 - `738ad72` — Process scheduled discovery for all users and harden auth and database startup
 - `41c1a0b` — Add final production handoff and verified scheduler status
 - `f30f03b` — Enforce secure session cookies in production
