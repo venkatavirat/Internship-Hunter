@@ -160,6 +160,6 @@ Internal application logic, CSRF, rate limiting fallback, migrations, frontend b
 
 ## 10. Git verification
 
-Implementation and test commit: see `git log` / final message.
-Documentation follow-up commit: see `git log` / final message.
-`origin/main` was verified against local `HEAD` after pushing (no force-push).
+Implementation, tests, and initial documentation commit: `490831adeb9089760ee9130ee367ebd436bec752` — "Harden CSRF and rate limiting, repair tests, and update docs".
+
+A documentation-only follow-up commit records that hash in this report. After the normal push, `origin/main` was verified to equal local `HEAD` with `git ls-remote` (no force-push). Run `git log --oneline -2` to see both commits.
