@@ -1,5 +1,8 @@
 import { defineConfig } from '@playwright/test'
 
+const pythonCommand = process.env.PLAYWRIGHT_PYTHON
+  || (process.platform === 'win32' ? '..\\.venv\\Scripts\\python.exe' : '../.venv/bin/python')
+
 export default defineConfig({
   testDir: './tests',
   outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR || './test-results',
@@ -10,7 +13,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'python -m uvicorn e2e_server:app --host 127.0.0.1 --port 8001 --log-level warning',
+      command: `${pythonCommand} -m uvicorn e2e_server:app --host 127.0.0.1 --port 8001 --log-level warning`,
       cwd: '../backend',
       url: 'http://127.0.0.1:8001/api/health',
       reuseExistingServer: false,

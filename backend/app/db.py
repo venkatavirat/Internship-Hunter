@@ -382,6 +382,19 @@ _INIT_LOCK = threading.Lock()
 _PG_INIT_ADVISORY_LOCK_ID = 738291640
 
 
+def _ensure_user_session_columns(target_engine=None) -> None:
+    """Additive CSRF token column for user_sessions on SQLite and PostgreSQL."""
+    target_engine = target_engine or engine
+    inspector = inspect(target_engine)
+    if not inspector.has_table("user_sessions"):
+        return
+    cols = {c["name"] for c in inspector.get_columns("user_sessions")}
+    if "csrf_token" in cols:
+        return
+    with target_engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE user_sessions ADD COLUMN csrf_token VARCHAR(64)")
+
+
 def _init_db_locked() -> None:
     Base.metadata.create_all(bind=engine)
     _ensure_job_listing_columns()
@@ -389,6 +402,7 @@ def _init_db_locked() -> None:
     _ensure_application_columns()
     _ensure_automation_columns()
     _ensure_match_result_schema()
+    _ensure_user_session_columns()
     # Seed local-dev/demo users and attach legacy orphan data only when explicitly enabled.
     try:
         from .services.auth_service import ensure_demo_user, is_demo_login_enabled, seed_local_dev_users_and_attach_orphans

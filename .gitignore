@@ -11,6 +11,8 @@ backend/data/
 uploads/
 resumes/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 *.pdf
@@ -36,3 +38,5 @@ backend/.venv/
 .vscode/
 
 .vercel
+frontend/test-results/
+frontend/playwright-report/

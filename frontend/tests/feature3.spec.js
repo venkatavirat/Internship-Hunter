@@ -151,7 +151,13 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
     let response = {}
     let status = 200
 
-    if (path === '/health' && method === 'GET') {
+    if (path === '/auth/status' && method === 'GET') {
+      response = { authenticated: true, user: { id: 1, email: 'alex@example.com', role: 'user' }, demo_available: false }
+    } else if (path === '/auth/me' && method === 'GET') {
+      response = { user: { id: 1, email: 'alex@example.com', role: 'user' } }
+    } else if (path === '/csrf-token' && method === 'GET') {
+      response = { csrf_token: 'A'.repeat(64) }
+    } else if (path === '/health' && method === 'GET') {
       response = { status: 'ok', app: 'Internship Hunter', env: 'test', ai_configured: false, ai_mode: 'none', ai_provider_mode: 'auto', litellm_enabled: false, ai_status: 'none', ai_verified: false, primary_provider: 'none' }
     } else if (path === '/profile' && method === 'GET') {
       response = profile
@@ -174,6 +180,10 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
         applications = [...applications, application]
         response = application
       }
+    } else if (/^\/applications\/\d+$/.test(path) && method === 'GET') {
+      const id = Number(path.split('/').pop())
+      const existing = applications.find((item) => item.id === id)
+      response = existing ? { ...existing, history: [], linked_emails: [] } : {}
     } else if (/^\/applications\/\d+$/.test(path) && method === 'PATCH') {
       const id = Number(path.split('/').pop())
       applications = applications.map((app) => app.id === id ? { ...app, ...body } : app)
@@ -319,98 +329,123 @@ async function installApiMocks(page, { incompleteProfile = false } = {}) {
   }
 }
 
+const DISCOVER = 'Discover jobs'
+const APPS = 'Applications'
+const PROFILE = 'Career profile'
+const RESUME = 'Resume'
+const SEARCH_PLACEHOLDER = 'Search any role, skill, or keyword'
+
+function navButton(page, name) {
+  return page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: new RegExp(`^${name}`) })
+}
+
+async function gotoDiscover(page) {
+  await navButton(page, DISCOVER).click()
+}
+
+async function searchJobs(page, query) {
+  await page.getByPlaceholder(SEARCH_PLACEHOLDER).fill(query)
+  await page.getByRole('button', { name: 'Search jobs', exact: true }).click()
+}
+
 test('Feature 3 individual match, details, refresh, batch, reload and cache invalidation', async ({ page }) => {
   const mocks = await installApiMocks(page)
   await page.goto('/app')
-  await expect(page.getByRole('button', { name: 'Discover' })).toBeVisible()
+  await expect(navButton(page, DISCOVER)).toBeVisible()
+  await gotoDiscover(page)
 
-  await page.getByRole('searchbox').fill('Backend Python Intern')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Backend Python Intern' })).toBeVisible()
-  await expect(page.getByText('Cached', { exact: true })).toBeVisible()
+  await searchJobs(page, 'Backend Python Intern')
+  await expect(page.getByRole('heading', { name: 'Backend Python Intern', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).toBeVisible()
 
-  await page.getByRole('button', { name: /Match job|Match again/ }).click()
-  await expect(page.getByText('65/100', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'View match' }).click()
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).toBeVisible()
   await expect(page.getByText('Matched skills', { exact: true })).toBeVisible()
-  await expect(page.getByText('Missing required skills', { exact: true })).toBeVisible()
+  await expect(page.getByText('Missing required', { exact: true })).toBeVisible()
   await expect(page.getByText('Java', { exact: true })).toBeVisible()
-  await expect(page.getByText('Missing preferred skills', { exact: true })).toBeVisible()
-  await expect(page.getByText('Eligibility concerns', { exact: true })).toBeVisible()
+  await expect(page.getByText('Missing preferred', { exact: true })).toBeVisible()
+  await expect(page.getByText('Eligibility', { exact: true })).toBeVisible()
 
-  await page.getByText('Score breakdown').click()
-  await expect(page.getByText(/Required technical skills:/)).toBeVisible()
+  await page.getByText('View score breakdown').click()
+  await expect(page.getByText('Required technical skills', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Refresh match' }).click()
-  await expect(page.getByText('65/100', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).toBeVisible()
   await page.getByRole('button', { name: 'Match visible jobs' }).click()
-  await expect(page.getByText('65/100', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).toBeVisible()
 
   await page.reload()
-  await page.getByRole('searchbox').fill('Backend Python Intern')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByText('65/100', { exact: true })).toBeVisible()
-  await expect(page.getByText('Cached', { exact: true })).toBeVisible()
+  await gotoDiscover(page)
+  await searchJobs(page, 'Backend Python Intern')
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).toBeVisible()
 
   const delayedMatch = mocks.delayNextMatch()
-  await page.getByRole('button', { name: 'Match again' }).click()
+  await page.getByRole('button', { name: 'View match' }).click()
   await delayedMatch.started
-  await page.getByRole('button', { name: 'Profile' }).click()
-  await page.getByLabel('Skills (comma or line separated)').fill('Python, SQL, FastAPI, React, Java')
+  await navButton(page, PROFILE).click()
+  await page.locator('#profile-skills').fill('Python, SQL, FastAPI, React, Java')
   await page.getByRole('button', { name: 'Save profile' }).click()
-  await expect(page.getByText('Profile saved locally.')).toBeVisible()
+  await expect(page.getByText('Profile saved to your account.')).toBeVisible()
   delayedMatch.release()
-  await page.getByRole('button', { name: 'Discover' }).click()
-  await expect(page.getByRole('button', { name: 'Match job' })).toBeVisible()
-  await expect(page.getByText('65/100', { exact: true })).not.toBeVisible()
-  await page.getByRole('button', { name: /Match job|Match again/ }).click()
-  await expect(page.getByText('82/100', { exact: true })).toBeVisible()
+  await gotoDiscover(page)
+  await expect(page.getByRole('button', { name: 'Match this job' })).toBeVisible()
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).not.toBeVisible()
+  await page.getByRole('button', { name: 'Match this job' }).click()
+  await expect(page.getByLabel('Deterministic match score 82 out of 100')).toBeVisible()
   await page.getByRole('button', { name: 'Save to tracker' }).first().click()
-  await expect(page.getByRole('heading', { name: 'Application tracker' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'All applications' })).toBeVisible()
   await expect(page.getByText('82', { exact: true })).toBeVisible()
-  const statusRequest = page.waitForResponse((response) => (
+
+  const waitForPatch = () => page.waitForResponse((response) => (
     response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
   ))
+  let patchRequest = waitForPatch()
   await page.getByLabel('Status for Backend Python Intern').selectOption('applied')
-  await statusRequest
-  const notesRequest = page.waitForResponse((response) => (
-    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
-  ))
-  const trackerNotes = page.getByLabel('Notes for Backend Python Intern')
-  await trackerNotes.fill('Applied through the original posting')
-  await trackerNotes.blur()
-  await notesRequest
+  await patchRequest
+
+  await page.getByRole('button', { name: 'Details' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Application details' })
+  await expect(dialog).toBeVisible()
+  patchRequest = waitForPatch()
+  await dialog.getByLabel('Notes').fill('Applied through the original posting')
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await patchRequest
+  await expect(dialog.getByText('Application details saved. Timeline updated.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).not.toBeVisible()
+
   await page.getByRole('button', { name: 'Refresh' }).click()
   await expect(page.getByLabel('Status for Backend Python Intern')).toHaveValue('applied')
-  await expect(page.getByLabel('Notes for Backend Python Intern')).toHaveValue('Applied through the original posting')
   await page.reload()
-  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await navButton(page, APPS).click()
   await expect(page.getByLabel('Status for Backend Python Intern')).toHaveValue('applied')
-  await expect(page.getByLabel('Notes for Backend Python Intern')).toHaveValue('Applied through the original posting')
+  await page.getByRole('button', { name: 'Details' }).click()
+  await expect(dialog.getByLabel('Notes')).toHaveValue('Applied through the original posting')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(page.getByText('82', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Discover' }).click()
-  await page.getByRole('searchbox').fill('Backend Python Intern')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Backend Python Intern' })).toBeVisible()
-  await page.getByRole('button', { name: 'Save to tracker' }).first().click()
+
+  await gotoDiscover(page)
+  await searchJobs(page, 'Backend Python Intern')
+  await expect(page.getByRole('heading', { name: 'Backend Python Intern', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Saved in tracker' })).toBeDisabled()
   expect(mocks.applications).toHaveLength(1)
-  await page.getByRole('button', { name: 'Discover' }).click()
 
   mocks.revision = 2
   mocks.jobs = [job(1, 'Backend Python Intern')]
   mocks.jobs[0].description = 'Updated: Required: Python, Java, and SQL. Preferred: Docker.'
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByText('91/100', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Search jobs', exact: true }).click()
+  await expect(page.getByLabel('Deterministic match score 91 out of 100')).toBeVisible()
   await page.getByRole('button', { name: 'Refresh match' }).click()
-  await expect(page.getByText('91/100', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
-  await expect(page.getByText('91', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Deterministic match score 91 out of 100')).toBeVisible()
+  await navButton(page, APPS).click()
+  await expect(page.locator('.tracker-table').getByText('91', { exact: true })).toBeVisible()
   expect(mocks.batchCalls.length).toBeGreaterThan(1)
 })
 
 test('Feature 4 tracker empty and error states, job details, duplicate save and reload persistence', async ({ page }) => {
   const mocks = await installApiMocks(page)
   await page.goto('/app')
-  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await navButton(page, APPS).click()
   await expect(page.getByText('No tracked applications yet')).toBeVisible()
 
   mocks.failApplicationsList = true
@@ -420,112 +455,109 @@ test('Feature 4 tracker empty and error states, job details, duplicate save and 
   await page.getByRole('button', { name: 'Refresh' }).click()
   await expect(page.getByText('No tracked applications yet')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Discover', exact: true }).click()
-  await page.getByRole('searchbox').fill('Backend Python Intern')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Backend Python Intern' })).toBeVisible()
-  await page.getByRole('button', { name: /Match job|Match again/ }).click()
-  await expect(page.getByText('65/100', { exact: true })).toBeVisible()
+  await gotoDiscover(page)
+  await searchJobs(page, 'Backend Python Intern')
+  await expect(page.getByRole('heading', { name: 'Backend Python Intern', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Deterministic match score 65 out of 100')).toBeVisible()
   await page.getByRole('button', { name: 'Save to tracker' }).first().click()
-  await expect(page.getByRole('heading', { name: 'Application tracker' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'All applications' })).toBeVisible()
   await expect(page.getByText('65', { exact: true })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Discover', exact: true }).click()
-  await page.getByRole('button', { name: 'Save to tracker' }).first().click()
+  await gotoDiscover(page)
+  await expect(page.getByRole('button', { name: 'Saved in tracker' })).toBeDisabled()
   expect(mocks.applications).toHaveLength(1)
-  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
+  await navButton(page, APPS).click()
 
-  const role = page.getByLabel('Role for Backend Python Intern')
-  const waitForApplicationUpdate = () => page.waitForResponse((response) => (
+  await page.getByRole('button', { name: 'Details' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Application details' })
+  await expect(dialog).toBeVisible()
+  const waitForPatch = () => page.waitForResponse((response) => (
     response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
   ))
-  let updateRequest = waitForApplicationUpdate()
-  await role.fill('Backend Engineering Intern')
-  await page.getByLabel('Role for Backend Engineering Intern').blur()
-  await updateRequest
-  updateRequest = waitForApplicationUpdate()
-  await page.getByLabel('Company for Backend Engineering Intern').fill('Example Labs')
-  await page.getByLabel('Company for Backend Engineering Intern').blur()
-  await updateRequest
-  updateRequest = waitForApplicationUpdate()
-  await page.getByLabel('Location for Backend Engineering Intern').fill('Remote - India')
-  await page.getByLabel('Location for Backend Engineering Intern').blur()
-  await updateRequest
-  updateRequest = waitForApplicationUpdate()
-  await page.getByLabel('Posting URL for Backend Engineering Intern').fill('https://example.com/jobs/updated')
-  await page.getByLabel('Posting URL for Backend Engineering Intern').blur()
-  await updateRequest
-  const statusRequest = page.waitForResponse((response) => (
-    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
-  ))
-  await page.getByLabel('Status for Backend Engineering Intern').selectOption('interview')
-  await statusRequest
-  const notesRequest = page.waitForResponse((response) => (
-    response.url().includes('/api/applications/') && response.request().method() === 'PATCH'
-  ))
-  const notes = page.getByLabel('Notes for Backend Engineering Intern')
-  await notes.fill('Interview scheduled')
-  await notes.blur()
-  await notesRequest
+  const patchRequest = waitForPatch()
+  await dialog.getByLabel('Role title *').fill('Backend Engineering Intern')
+  await dialog.getByLabel('Company').fill('Example Labs')
+  await dialog.getByLabel('Location').fill('Remote - India')
+  await dialog.getByLabel('Job posting URL').fill('https://example.com/jobs/updated')
+  await dialog.getByLabel('Application status').selectOption('interview')
+  await dialog.getByLabel('Notes').fill('Interview scheduled')
+  await dialog.getByRole('button', { name: 'Save changes' }).click()
+  await patchRequest
+  await expect(dialog.getByText('Application details saved. Timeline updated.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).not.toBeVisible()
+
   await page.reload()
-  await page.getByRole('button', { name: 'Tracker', exact: true }).click()
-  await expect(page.getByLabel('Role for Backend Engineering Intern')).toHaveValue('Backend Engineering Intern')
-  await expect(page.getByLabel('Company for Backend Engineering Intern')).toHaveValue('Example Labs')
-  await expect(page.getByLabel('Location for Backend Engineering Intern')).toHaveValue('Remote - India')
-  await expect(page.getByLabel('Posting URL for Backend Engineering Intern')).toHaveValue('https://example.com/jobs/updated')
+  await navButton(page, APPS).click()
+  const row = page.locator('.tracker-table tbody tr', { hasText: 'Backend Engineering Intern' })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('Example Labs')
+  await expect(row).toContainText('Remote - India')
+  await expect(row.getByRole('link', { name: 'Open posting' })).toHaveAttribute('href', 'https://example.com/jobs/updated')
   await expect(page.getByLabel('Status for Backend Engineering Intern')).toHaveValue('interview')
-  await expect(page.getByLabel('Notes for Backend Engineering Intern')).toHaveValue('Interview scheduled')
   await expect(page.getByText('65', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Details' }).click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('Role title *')).toHaveValue('Backend Engineering Intern')
+  await expect(dialog.getByLabel('Company')).toHaveValue('Example Labs')
+  await expect(dialog.getByLabel('Location')).toHaveValue('Remote - India')
+  await expect(dialog.getByLabel('Job posting URL')).toHaveValue('https://example.com/jobs/updated')
+  await expect(dialog.getByLabel('Application status')).toHaveValue('interview')
+  await expect(dialog.getByLabel('Notes')).toHaveValue('Interview scheduled')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
 })
 
 test('Feature 5 Automation settings, human-review queue, pause/resume and emergency stop', async ({ page }) => {
   const mocks = await installApiMocks(page)
   await page.goto('/app')
   await page.getByRole('button', { name: 'Automation', exact: true }).click()
-  await expect(page.getByText(/never submits applications/i)).toBeVisible()
-  await expect(page.getByText('No runs yet.')).toBeVisible()
+  await expect(page.getByText(/No external application is ever submitted/i)).toBeVisible()
+  await expect(page.getByText('No runs recorded yet.')).toBeVisible()
 
-  await page.getByLabel('Daily limit').fill('3')
-  await page.getByLabel('Min match score').fill('75')
-  await page.getByLabel('Allowed locations (comma-separated)').fill('Remote, Bengaluru')
-  await page.getByLabel('Allowed roles (comma-separated)').fill('intern, backend')
-  await page.getByLabel('Excluded companies (comma-separated)').fill('Unsafe Co')
-  await page.getByLabel('Mode').selectOption('manual_review_only')
-  await page.getByLabel('Automation enabled').check()
-  await page.getByRole('button', { name: 'Save settings' }).click()
+  await page.getByLabel('Daily discovery limit').fill('3')
+  await page.getByLabel('Minimum match score (0–100)').fill('75')
+  await page.getByLabel('Allowed locations').fill('Remote, Bengaluru')
+  await page.getByLabel('Allowed roles').fill('intern, backend')
+  await page.getByLabel('Excluded companies').fill('Unsafe Co')
+  await page.getByLabel('Run mode').selectOption('manual_review_only')
+  await page.getByLabel(/Enable automated discovery/).check()
+  await page.getByRole('button', { name: 'Save automation settings' }).click()
   await expect(page.getByText('Automation settings saved.')).toBeVisible()
   expect(mocks.automationSettings.enabled).toBe(true)
   expect(mocks.automationSettings.daily_limit).toBe(3)
   expect(mocks.automationSettings.min_match_score).toBe(75)
 
-  await page.getByRole('button', { name: 'Run discovery/evaluation' }).click()
+  await page.getByRole('button', { name: 'Run now' }).click()
   await expect(page.getByText('Run completed: discovered 1, evaluated 1, queued 1, failed 0.')).toBeVisible()
-  await expect(page.getByText(/#1 completed/)).toBeVisible()
+  await expect(page.getByText('Run #1 · manual')).toBeVisible()
   expect(mocks.automationLastRun.queued).toBe(1)
   expect(mocks.automationLastRun.submitted).toBe(0)
 
   await page.getByRole('button', { name: 'Pause' }).click()
+  await expect(page.getByText('Automation paused.')).toBeVisible()
   expect(mocks.automationSettings.paused).toBe(true)
-  await page.getByRole('button', { name: 'Run discovery/evaluation' }).click()
-  await expect(page.getByText('Automation is paused.', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Resume', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Run now' })).toBeDisabled()
+  await page.locator('#main-content').getByRole('button', { name: 'Resume', exact: true }).click()
+  await expect(page.getByText('Automation resumed.')).toBeVisible()
   expect(mocks.automationSettings.paused).toBe(false)
   await page.getByRole('button', { name: 'Emergency stop' }).click()
+  await expect(page.getByText('Emergency stop activated.')).toBeVisible()
   expect(mocks.automationSettings.emergency_stop).toBe(true)
-  await page.getByRole('button', { name: 'Run discovery/evaluation' }).click()
-  await expect(page.getByText('Emergency stop is enabled.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run now' })).toBeDisabled()
   expect(mocks.automationLastRun.submitted).toBe(0)
 })
 
 test('Feature 3 incomplete profile and deterministic fallback when AI is unavailable', async ({ page }) => {
   await installApiMocks(page, { incompleteProfile: true })
   await page.goto('/app')
-  await page.getByRole('searchbox').fill('Backend Python Intern')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await page.getByRole('button', { name: /Match job|Match again/ }).click()
-  await expect(page.getByText('0/100', { exact: true })).toBeVisible()
+  await gotoDiscover(page)
+  await searchJobs(page, 'Backend Python Intern')
+  await expect(page.getByLabel('Deterministic match score 0 out of 100')).toBeVisible()
+  await page.getByRole('button', { name: 'View match' }).click()
+  await expect(page.getByLabel('Deterministic match score 0 out of 100')).toBeVisible()
   await expect(page.getByText('insufficient data', { exact: true })).toBeVisible()
-  await expect(page.getByText('Deterministic-only', { exact: true })).toBeVisible()
+  await expect(page.getByText('Deterministic score', { exact: true })).toBeVisible()
   await expect(page.getByText(/AI explanation unavailable/)).toBeVisible()
 })
 
@@ -560,36 +592,40 @@ test('Feature 2 Discover filters, pagination, saved searches, details and tracke
   })
 
   await page.goto('/app')
-  await page.getByRole('searchbox').fill('intern')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await gotoDiscover(page)
+  await searchJobs(page, 'intern')
   await expect(page.getByRole('heading', { name: 'Engineering Intern 1', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Next' }).click()
-  await expect(page.getByRole('heading', { name: 'Data Science Intern' })).toBeVisible()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Data Science Intern', exact: true })).toBeVisible()
   expect(observedSearches.some((item) => item.page === 2)).toBe(true)
 
-  await page.getByRole('button', { name: 'Prev' }).click()
+  await page.getByRole('button', { name: 'Previous', exact: true }).click()
   await page.getByLabel('Work mode').selectOption('remote')
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('button', { name: 'Search jobs', exact: true }).click()
   expect(observedSearches.some((item) => item.work_mode === 'remote')).toBe(true)
 
-  page.once('dialog', (dialog) => dialog.accept('Remote internships'))
   await page.getByRole('button', { name: 'Save search' }).click()
-  await expect(page.getByRole('button', { name: 'Remote internships', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Delete Remote internships' }).click()
+  await page.locator('#save-search-name').fill('Remote internships')
+  await page.locator('.save-search-inline').getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^Remote internships/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Delete saved search Remote internships' }).click()
 
-  await page.getByRole('button', { name: 'Details' }).first().click()
-  await expect(page.getByText('Work mode: remote')).toBeVisible()
+  await page.getByRole('button', { name: 'View details' }).first().click()
+  const jobDialog = page.locator('.job-dialog')
+  await expect(jobDialog.getByText('remote', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Close job details' }).click()
+
   await page.getByRole('button', { name: 'Save to tracker' }).first().click()
-  await expect(page.getByRole('heading', { name: 'Application tracker' })).toBeVisible()
-  await expect(page.getByLabel('Role for Engineering Intern 1')).toHaveValue('Engineering Intern 1')
+  await expect(page.getByRole('heading', { name: 'All applications' })).toBeVisible()
+  await expect(page.getByLabel('Status for Engineering Intern 1')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Profile' }).click()
+  await navButton(page, PROFILE).click()
   await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible()
   await page.locator('#profile-name').fill('Alex Kumar')
   await page.getByRole('button', { name: 'Save profile' }).click()
-  await expect(page.getByText('Profile saved locally.')).toBeVisible()
-  await page.getByRole('button', { name: 'Resume Assist' }).click()
+  await expect(page.getByText('Profile saved to your account.')).toBeVisible()
+  await navButton(page, RESUME).click()
   await page.locator('#resume-file').setInputFiles({ name: 'resume.txt', mimeType: 'text/plain', buffer: Buffer.from('Alex Kumar\nPython and SQL') })
   await expect(page.getByText(/Extracted text from resume.txt/)).toBeVisible()
-  await expect(page.getByText('Extracted fields (review)')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Extracted fields (review & edit)' })).toBeVisible()
 })

@@ -12,7 +12,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 # Ensure the shared isolated test DB/app setup from test_api runs first.
-from tests.test_api import client as shared_client  # noqa: F401
+from tests.test_api import client as shared_client, CSRFTestClient  # noqa: F401
 from app.db import SessionLocal
 from app.main import app
 from app.models.db_models import (
@@ -27,7 +27,7 @@ from app.services.email_classifier import classify_email
 
 
 def _new_client() -> TestClient:
-    client = TestClient(app)
+    client = CSRFTestClient(app)
     email = f"lifecycle-{uuid.uuid4().hex[:10]}@example.test"
     res = client.post("/api/auth/register", json={"email": email, "password": "test-pass-12345"})
     assert res.status_code == 200, res.text
@@ -794,7 +794,7 @@ def test_refresh_token_and_scheduled_email_sync(monkeypatch):
         "app.auth.get_settings",
         lambda: SimpleNamespace(automation_secret="scheduler-secret-123", app_access_user="", app_access_password=""),
     )
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     assert anon.post("/api/emails/sync-scheduled").status_code == 401
     assert anon.post("/api/emails/sync-scheduled", headers={"X-Automation-Secret": "wrong"}).status_code == 401
     scheduled = anon.post("/api/emails/sync-scheduled", headers={"X-Automation-Secret": "scheduler-secret-123"})

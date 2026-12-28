@@ -56,6 +56,11 @@ def _version_to_out(v: ResumeVersion) -> ResumeVersionOut:
             structured = {}
     except Exception:
         structured = {}
+    # Extract the four metadata fields with defaults for backward compatibility
+    keywords_to_add = structured.get("keywords_to_add", []) if isinstance(structured, dict) else []
+    formatting_tips = structured.get("formatting_tips", []) if isinstance(structured, dict) else []
+    model_used = structured.get("model_used", "") if isinstance(structured, dict) else ""
+    caution = structured.get("caution", "") if isinstance(structured, dict) else ""
     try:
         bullets = json.loads(v.suggested_bullets_json or "[]")
         if not isinstance(bullets, list):
@@ -75,6 +80,10 @@ def _version_to_out(v: ResumeVersion) -> ResumeVersionOut:
         tailored_summary=v.tailored_summary or "",
         suggested_bullets=[str(b) for b in bullets if str(b).strip()],
         created_at=v.created_at,
+        keywords_to_add=keywords_to_add,
+        formatting_tips=formatting_tips,
+        model_used=model_used,
+        caution=caution,
     )
 
 
@@ -143,7 +152,17 @@ def create_resume_version(
     db: Session = Depends(get_db),
 ) -> ResumeVersionOut:
     profile = get_or_create_profile(db, user_id=current_user.id)
-    structured = payload.structured or {}
+    # Build structured dict with the four metadata fields for backward compatibility
+    structured = {
+        "keywords_to_add": payload.keywords_to_add or [],
+        "formatting_tips": payload.formatting_tips or [],
+        "model_used": payload.model_used or "",
+        "caution": payload.caution or "",
+    }
+    # Also include any existing structured data from payload if present
+    if payload.structured:
+        existing = payload.structured if isinstance(payload.structured, dict) else {}
+        structured.update(existing)
     v = ResumeVersion(
         user_id=current_user.id,
         profile_id=profile.id,

@@ -40,6 +40,24 @@ test('tracker and email review workflows work end to end against the real backen
   await page.getByRole('button', { name: 'Continue with demo account (Dev)' }).click()
   await expect(page.getByRole('heading', { name: 'All applications' })).toBeVisible()
   await expect(page.getByText('No tracked applications yet')).toBeVisible()
+  // Capture the CSRF token the browser app itself obtains, so direct API calls
+  // reuse the same session-bound token without invalidating the page's cached one.
+  let browserCsrfToken = null
+  let browserCsrfTokenLoading = Promise.resolve(null)
+  page.on('response', (res) => {
+    if (!res.url().endsWith('/api/csrf-token') || !res.ok()) return
+    browserCsrfTokenLoading = res.json()
+      .then((data) => {
+        if (data && data.csrf_token) browserCsrfToken = data.csrf_token
+        return browserCsrfToken
+      })
+      .catch(() => browserCsrfToken)
+  })
+  const freshCsrfHeaders = async () => {
+    await expect.poll(() => browserCsrfToken, { timeout: 10000 }).toBeTruthy()
+    const latest = await browserCsrfTokenLoading
+    return { 'X-CSRF-Token': latest || browserCsrfToken }
+  }
 
   await page.goto('/app?tab=emails')
   await expect(page.getByRole('heading', { name: 'External application email sync' })).toBeVisible()
@@ -64,9 +82,10 @@ test('tracker and email review workflows work end to end against the real backen
 
   // 3. Add synthetic records through the API to test filters, sorting, pagination
   const statuses = ['applied', 'assessment', 'interview', 'offer', 'rejected', 'withdrawn', 'interested', 'shortlisted', 'no_response', 'application_received', 'preparing', 'interview']
+  const seedHeaders = await freshCsrfHeaders()
   for (let i = 1; i <= 12; i += 1) {
-    const res = await context.request.post('/api/applications', { data: seedApp(i, { status: statuses[i - 1] }) })
-    expect(res.ok()).toBeTruthy()
+    const res = await context.request.post('/api/applications', { data: seedApp(i, { status: statuses[i - 1] }), headers: seedHeaders })
+    if (!res.ok()) throw new Error(`seed ${i} failed: ${res.status()} ${await res.text()}`)
   }
   await page.getByRole('button', { name: 'Refresh' }).click()
   await expect(page.getByText('13 of 13 applications')).toBeVisible()
@@ -153,8 +172,8 @@ test('tracker and email review workflows work end to end against the real backen
   await expect(page.getByLabel('Status for QA Manual Followup Intern')).toHaveValue('offer')
 
   // 6. Delete from table with confirmation
-  const tempRes = await context.request.post('/api/applications', { data: { title: 'QA Delete Row', company: 'QA Delete Co', url: 'https://qa.example/delete-row', source: 'manual' } })
-  expect(tempRes.ok()).toBeTruthy()
+  const tempRes = await context.request.post('/api/applications', { data: { title: 'QA Delete Row', company: 'QA Delete Co', url: 'https://qa.example/delete-row', source: 'manual' }, headers: await freshCsrfHeaders() })
+  if (!tempRes.ok()) throw new Error(`temp seed failed: ${tempRes.status()} ${await tempRes.text()}`)
   await page.getByRole('button', { name: 'Refresh' }).click()
   const tempRow = page.locator('.tracker-table tbody tr', { hasText: 'QA Delete Row' })
   await tempRow.getByRole('button', { name: 'Delete' }).click()
@@ -195,8 +214,8 @@ test('tracker and email review workflows work end to end against the real backen
   await expect(page.locator('.tracker-table tbody tr', { hasText: 'QA CSV Duplicate' })).toHaveCount(0)
 
   // 8. Email sync panel, review queue accept and dismiss with synthetic messages
-  const seed = await context.request.post('/api/e2e/fixtures/email-review')
-  expect(seed.ok()).toBeTruthy()
+  const seed = await context.request.post('/api/e2e/fixtures/email-review', { headers: await freshCsrfHeaders() })
+  if (!seed.ok()) throw new Error(`email seed failed: ${seed.status()} ${await seed.text()}`)
   await expect(seed.json()).resolves.toMatchObject({ seeded: true, review_items: 2 })
 
   await page.getByRole('button', { name: 'Email sync', exact: true }).click()

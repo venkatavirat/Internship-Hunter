@@ -30,7 +30,47 @@ from app.services.ai_errors import AIFreePolicyError
 
 configure_engine(os.environ["DATABASE_URL"])
 init_db()
-client = TestClient(app)
+class CSRFTestClient(TestClient):
+    """TestClient subclass that automatically includes CSRF tokens in state-changing requests."""
+    def _get_csrf_token(self) -> str:
+        try:
+            res = self.get('/api/csrf-token')
+            if res.status_code == 200:
+                return res.json().get('csrf_token', '')
+        except Exception:
+            pass
+        return ''
+
+    def _add_csrf_headers(self, kwargs: dict) -> dict:
+        kwargs = dict(kwargs)
+        headers = dict(kwargs.get('headers') or {})
+        token = self._get_csrf_token()
+        if token:
+            headers['X-CSRF-Token'] = token
+        kwargs['headers'] = headers
+        return kwargs
+
+    def post(self, *args, **kwargs):
+        url = args[0] if args else kwargs.get('url', '')
+        # Skip CSRF for login/register (session establishment); require CSRF for all other state-changing requests including logout
+        if isinstance(url, str) and not (url.startswith('/api/auth/login') or url.startswith('/api/auth/register')):
+            kwargs = self._add_csrf_headers(kwargs)
+        return super().post(*args, **kwargs)
+
+    def put(self, *args, **kwargs):
+        kwargs = self._add_csrf_headers(kwargs)
+        return super().put(*args, **kwargs)
+
+    def patch(self, *args, **kwargs):
+        kwargs = self._add_csrf_headers(kwargs)
+        return super().patch(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        kwargs = self._add_csrf_headers(kwargs)
+        return super().delete(*args, **kwargs)
+
+
+client = CSRFTestClient(app)
 
 
 def _register_or_login(test_client: TestClient, email: str, password: str) -> dict:
@@ -128,7 +168,7 @@ def test_health():
 
 
 def test_optional_basic_auth_protects_data_routes(monkeypatch):
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     monkeypatch.setattr(
         "app.auth.get_settings",
         lambda: SimpleNamespace(app_access_user="e2e", app_access_password="fake-password-123456"),
@@ -915,7 +955,7 @@ def test_automation_run_queues_manual_review(monkeypatch):
 
 
 def test_scheduled_automation_requires_secret_and_obeys_pause_and_disabled_settings(monkeypatch):
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     settings = SimpleNamespace(
         automation_secret='test-scheduler-secret',
         app_access_user='dashboard-user',
@@ -1312,7 +1352,7 @@ def test_resume_version_create_list_compare():
 
 
 def test_unauthenticated_access_blocked_and_discovery_public():
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
 
     assert anon.get("/api/health").status_code == 200
     status_res = anon.get("/api/auth/status")
@@ -1348,7 +1388,7 @@ def test_unauthenticated_access_blocked_and_discovery_public():
 
 
 def test_session_register_login_persistence_and_logout():
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     email = "session-student@example.test"
     password = "student-password-123"
 
@@ -1360,7 +1400,7 @@ def test_session_register_login_persistence_and_logout():
     assert cookie_val
 
     # Session persists across requests (simulated refresh with cookie)
-    refreshed = TestClient(app)
+    refreshed = CSRFTestClient(app)
     refreshed.cookies.set("ih_session", cookie_val)
     me_res = refreshed.get("/api/auth/me")
     assert me_res.status_code == 200
@@ -1370,15 +1410,21 @@ def test_session_register_login_persistence_and_logout():
     assert status_res.json()["authenticated"] is True
     assert refreshed.get("/api/profile").status_code == 200
 
+    # Get CSRF token for logout (cookie-authenticated state-changing request)
+    csrf_res = refreshed.get("/api/csrf-token")
+    csrf_token = csrf_res.json().get("csrf_token", "") if csrf_res.status_code == 200 else ""
+
     # Logout revokes session token in DB and invalidates subsequent requests
-    out = refreshed.post("/api/auth/logout")
+    # Must include CSRF token since logout is a cookie-authenticated state-changing operation
+    out = refreshed.post("/api/auth/logout", headers={"X-CSRF-Token": csrf_token})
     assert out.status_code == 200
     assert refreshed.get("/api/auth/me").status_code == 401
     assert refreshed.get("/api/profile").status_code == 401
 
     # Replaying old cookie must fail with 401
-    replay = TestClient(app)
+    replay = CSRFTestClient(app)
     replay.cookies.set("ih_session", cookie_val)
+    # Replay without CSRF token → 401
     assert replay.get("/api/auth/me").status_code == 401
     assert replay.get("/api/profile").status_code == 401
 
@@ -1429,7 +1475,7 @@ def test_demo_account_development_only_and_preserves_data(monkeypatch, tmp_path)
     monkeypatch.setattr("app.routers.auth.get_settings", lambda: disabled_settings)
     monkeypatch.setattr("app.auth.get_settings", lambda: disabled_settings)
 
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     assert anon.get("/api/auth/status").json()["demo_available"] is False
     assert anon.post("/api/auth/demo").status_code == 403
 
@@ -1464,14 +1510,14 @@ def test_demo_account_development_only_and_preserves_data(monkeypatch, tmp_path)
 
     # Existing demo user data must be preserved across repeated demo logins
     assert anon.put("/api/profile", json={"name": "Preserved Demo Student", "skills": "Python"}).status_code == 200
-    anon2 = TestClient(app)
+    anon2 = CSRFTestClient(app)
     assert anon2.post("/api/auth/demo").status_code == 200
     assert anon2.get("/api/profile").json()["name"] == "Preserved Demo Student"
 
 
 def test_cross_user_data_isolation():
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = CSRFTestClient(app)
+    bob = CSRFTestClient(app)
 
     _register_or_login(alice, "alice-iso@example.test", "alice-pass-123")
     _register_or_login(bob, "bob-iso@example.test", "bob-pass-123")
@@ -1591,7 +1637,7 @@ def test_phase3_normalization_edge_cases():
 
 
 def test_phase3_public_discovery_pagination_dedupe_and_unavailable_sources(monkeypatch):
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
 
     async def fake_discover(db, *, query, limit, location="", country="", source=""):
         jobs = [
@@ -1761,8 +1807,8 @@ def test_phase4_analyze_profile_enrichment_and_cross_user_isolation(monkeypatch)
     from app.services import analysis_service
 
     monkeypatch.setattr(analysis_service, "_has_any_configured_provider", lambda: False)
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = CSRFTestClient(app)
+    bob = CSRFTestClient(app)
     _register_or_login(alice, "alice-p4@example.test", "alice-pass-123")
     _register_or_login(bob, "bob-p4@example.test", "bob-pass-123")
 
@@ -1940,8 +1986,8 @@ def test_phase5_resume_assist_deterministic_fallback_and_structured_skills(monke
 
 
 def test_phase5_resume_preview_version_restore_and_skill_diff_isolation():
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = CSRFTestClient(app)
+    bob = CSRFTestClient(app)
     _register_or_login(alice, "alice-p5@example.test", "alice-pass-123")
     _register_or_login(bob, "bob-p5@example.test", "bob-pass-123")
 
@@ -2022,8 +2068,8 @@ def test_phase6_application_workflow_dates_duplicates_stats_and_migration():
     assert {"applied_date", "deadline_date", "follow_up_date"}.issubset(cols)
 
     # 2. Isolated user tests full workflow
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = CSRFTestClient(app)
+    bob = CSRFTestClient(app)
     _register_or_login(alice, "alice-p6@example.test", "alice-pass-123")
     _register_or_login(bob, "bob-p6@example.test", "bob-pass-123")
 
@@ -2131,7 +2177,7 @@ def test_phase6_application_workflow_dates_duplicates_stats_and_migration():
 
 def test_phase7_automation_queue_schedule_fallback_and_isolation(monkeypatch):
     # 1. Unauthenticated requests are rejected with 401
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     for method, path, body in (
         ("get", "/api/automation/status", None),
         ("put", "/api/automation/settings", {"enabled": True}),
@@ -2144,8 +2190,8 @@ def test_phase7_automation_queue_schedule_fallback_and_isolation(monkeypatch):
         resp = getattr(anon, method)(path, json=body) if body is not None else getattr(anon, method)(path)
         assert resp.status_code == 401, f"Expected 401 for {method.upper()} {path}"
 
-    alice = TestClient(app)
-    bob = TestClient(app)
+    alice = CSRFTestClient(app)
+    bob = CSRFTestClient(app)
     _register_or_login(alice, "alice-p7@example.test", "alice-p7-pass-123")
     _register_or_login(bob, "bob-p7@example.test", "bob-p7-pass-123")
 
@@ -2357,7 +2403,7 @@ def test_discover_reliability_cache_expiry_concurrency_malformed_and_recovery(mo
     from app.services.job_sources.common import normalize_url, safe_normalize_items
     from app.services.job_sources.remotive import normalize_remotive
 
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
 
     # 1. Malformed URLs and malformed individual job items never crash normalization
     assert normalize_url("https://[malformed/intern?utm_source=x") == "https://[malformed/intern?utm_source=x"
@@ -2600,7 +2646,7 @@ def test_discovery_skips_malformed_adapter_jobs_and_reports_cached_status(monkey
     from app.services.job_sources.base import SourceSearchResult, SourceStatus
 
     marker = "recmalformed9f3a"
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     calls = {"count": 0}
     valid_job = {
         "external_id": "malformed-ok-1",
@@ -2773,3 +2819,96 @@ def test_concurrent_discovery_serializes_fetch_and_stores_single_row(monkeypatch
             db.query(JobListing).filter(JobListing.title.like(f"%{marker}%")).delete(synchronize_session=False)
             db.query(JobSourceState).delete()
             db.commit()
+
+
+# ---------------------------------------------------------------------------
+# CSRF synchronizer-token security tests (session-bound tokens)
+# ---------------------------------------------------------------------------
+
+def _csrf_client_for(email: str, password: str):
+    """Create an isolated client with its own authenticated session."""
+    fresh = TestClient(app)
+    reg = fresh.post("/api/auth/register", json={"email": email, "password": password})
+    if reg.status_code == 409:
+        reg = fresh.post("/api/auth/login", json={"email": email, "password": password})
+    assert reg.status_code == 200, reg.text
+    assert fresh.cookies.get("ih_session")
+    token_res = fresh.get("/api/csrf-token")
+    assert token_res.status_code == 200
+    return fresh, token_res.json()["csrf_token"]
+
+
+def test_csrf_two_sessions_are_bound_to_their_own_tokens():
+    client_a, token_a = _csrf_client_for("csrf-a@example.test", "csrf-pass-12345")
+    client_b, token_b = _csrf_client_for("csrf-b@example.test", "csrf-pass-12345")
+    assert token_a and token_b and token_a != token_b
+
+    # Valid token with its own session -> accepted.
+    ok_a = client_a.put("/api/profile", json={"name": "A"}, headers={"X-CSRF-Token": token_a})
+    assert ok_a.status_code == 200
+    ok_b = client_b.put("/api/profile", json={"name": "B"}, headers={"X-CSRF-Token": token_b})
+    assert ok_b.status_code == 200
+
+    # Session A's token with session B's cookie -> 403.
+    cross = client_b.put("/api/profile", json={"name": "B2"}, headers={"X-CSRF-Token": token_a})
+    assert cross.status_code == 403
+
+    # Random 64-char token with a valid session -> 403.
+    random_token = "A" * 64
+    assert random_token not in (token_a, token_b)
+    rand = client_a.put("/api/profile", json={"name": "A2"}, headers={"X-CSRF-Token": random_token})
+    assert rand.status_code == 403
+
+    # Missing token -> 403.
+    missing = client_a.put("/api/profile", json={"name": "A3"})
+    assert missing.status_code == 403
+    assert "X-CSRF-Token" in missing.json()["detail"]
+
+    # Non-alphanumeric token -> 403.
+    bad_fmt = client_a.put("/api/profile", json={"name": "A4"}, headers={"X-CSRF-Token": "!@#" * 21 + "x"})
+    assert bad_fmt.status_code == 403
+
+    # Safe method does not need a token.
+    assert client_a.get("/api/auth/me").status_code == 200
+
+
+def test_csrf_session_rotation_invalidates_previous_token():
+    email = "csrf-rotate@example.test"
+    password = "csrf-pass-12345"
+    client, old_token = _csrf_client_for(email, password)
+
+    # Re-login rotates the session cookie.
+    relogin = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert relogin.status_code == 200
+    new_cookie = client.cookies.get("ih_session")
+    assert new_cookie
+
+    # The old token is not bound to the new session -> 403.
+    rotated = client.put("/api/profile", json={"name": "Rotated"}, headers={"X-CSRF-Token": old_token})
+    assert rotated.status_code == 403
+
+    # Fetching a new token binds it to the new session and works.
+    new_token = client.get("/api/csrf-token").json()["csrf_token"]
+    assert new_token != old_token
+    ok = client.put("/api/profile", json={"name": "Rotated"}, headers={"X-CSRF-Token": new_token})
+    assert ok.status_code == 200
+
+
+def test_csrf_logout_requires_valid_token_and_invalidates_session():
+    client, token = _csrf_client_for("csrf-logout@example.test", "csrf-pass-12345")
+
+    # Logout without token -> 403, session still valid.
+    no_token = client.post("/api/auth/logout")
+    assert no_token.status_code == 403
+    assert client.get("/api/auth/me").status_code == 200
+
+    # Logout with wrong token -> 403.
+    wrong = client.post("/api/auth/logout", headers={"X-CSRF-Token": "B" * 64})
+    assert wrong.status_code == 403
+    assert client.get("/api/auth/me").status_code == 200
+
+    # Logout with valid token -> 200 and session is revoked.
+    out = client.post("/api/auth/logout", headers={"X-CSRF-Token": token})
+    assert out.status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/profile").status_code == 401

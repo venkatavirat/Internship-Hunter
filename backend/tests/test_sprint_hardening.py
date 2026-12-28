@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from tests.test_api import client as shared_client  # noqa: F401  (initializes test DB)
+from tests.test_api import client as shared_client, CSRFTestClient  # noqa: F401  (initializes test DB)
 from app.db import SessionLocal, init_db
 from app.main import app
 from app.models.db_models import AutomationQueueItem, AutomationRun, AutomationSettings
@@ -12,7 +12,7 @@ from app.services import automation_service, rate_limit
 
 
 def _new_user(prefix: str):
-    client = TestClient(app)
+    client = CSRFTestClient(app)
     email = f"{prefix}-{uuid.uuid4().hex[:10]}@example.test"
     res = client.post("/api/auth/register", json={"email": email, "password": "test-pass-12345"})
     assert res.status_code == 200, res.text
@@ -88,7 +88,7 @@ def test_scheduled_discovery_processes_all_users_with_isolation(monkeypatch):
     monkeypatch.setattr("app.services.automation_service.search_jobs_detailed", fake_search)
     monkeypatch.setattr("app.services.automation_service.analyze_job", fake_analyze)
 
-    anon = TestClient(app)
+    anon = CSRFTestClient(app)
     res = anon.post("/api/automation/run", json={"query": "", "limit": 2}, headers=headers)
     assert res.status_code == 200, res.text
     body = res.json()
@@ -149,7 +149,7 @@ def test_scheduled_discovery_isolates_one_user_failure(monkeypatch):
     monkeypatch.setattr(automation_service, "search_jobs_detailed", fake_search)
     monkeypatch.setattr(automation_service, "analyze_job", fake_analyze)
 
-    res = TestClient(app).post("/api/automation/run", json={"query": "", "limit": 1}, headers=headers)
+    res = CSRFTestClient(app).post("/api/automation/run", json={"query": "", "limit": 1}, headers=headers)
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["run"]["submitted"] == 0

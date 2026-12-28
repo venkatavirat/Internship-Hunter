@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from ..auth import get_current_user, get_current_user_optional
 from ..config import get_settings
@@ -93,10 +94,14 @@ def register(payload: RegisterRequest, response: Response, request: Request, db:
         window_seconds=REGISTER_WINDOW_SECONDS,
         message="Too many registration attempts. Try again later.",
     )
-    if get_user_by_email(db, email):
+    try:
+        if get_user_by_email(db, email):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
+        rate_limit.record_attempt(register_key, window_seconds=REGISTER_WINDOW_SECONDS)
+        user = create_user(db, email=email, password=payload.password, role="user")
+    except IntegrityError:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
-    rate_limit.record_attempt(register_key, window_seconds=REGISTER_WINDOW_SECONDS)
-    user = create_user(db, email=email, password=payload.password, role="user")
     token = create_session(db, user_id=user.id, settings=settings, user_agent=request.headers.get("user-agent"), ip=request.client.host if request.client else None)
     db.commit()
     db.refresh(user)

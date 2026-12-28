@@ -27,24 +27,104 @@ function normalizeError(data, status) {
   return `Request failed (${status})`;
 }
 
+let csrfToken = '';
+let csrfTokenPromise = null;
+
+function resetCsrfToken() {
+  csrfToken = '';
+  csrfTokenPromise = null;
+}
+
+async function initCsrfToken() {
+  if (csrfToken) return csrfToken;
+  if (!csrfTokenPromise) {
+    csrfTokenPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/csrf-token`, { credentials: 'include' });
+        if (!res.ok) return '';
+        const data = await res.json();
+        csrfToken = data.csrf_token || '';
+        return csrfToken;
+      } catch (e) {
+        console.warn('Could not init CSRF token', e);
+        return '';
+      } finally {
+        csrfTokenPromise = null;
+      }
+    })();
+  }
+  return csrfTokenPromise;
+}
+
+async function refreshCsrfToken() {
+  resetCsrfToken();
+  return initCsrfToken();
+}
+
+function isCsrfError(data) {
+  const detail = data && (data.detail || data.message);
+  return typeof detail === 'string' && /csrf/i.test(detail);
+}
+
+function attachCsrf(headers) {
+  return csrfToken ? { ...headers, 'X-CSRF-Token': csrfToken } : headers;
+}
+
+function isSafeMethod(method) {
+  return !method || ['GET', 'HEAD', 'OPTIONS'].includes(String(method).toUpperCase());
+}
+
 async function request(path, options = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
   const hasBody = options.body !== undefined;
-  const headers = hasBody ? { 'Content-Type': 'application/json' } : {};
+  const method = options.method || 'GET';
+  const needsCsrf = !isSafeMethod(method);
+
+  if (needsCsrf) {
+    await initCsrfToken();
+  }
+
+  const buildHeaders = () => attachCsrf({
+    ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+    ...(options.headers || {}),
+  });
 
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    let res = await fetch(`${API_BASE}${path}`, {
       credentials: 'include',
       ...options,
-      headers: { ...headers, ...(options.headers || {}) },
+      headers: buildHeaders(),
       signal: controller.signal,
     });
-    const text = await res.text();
+    let text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+
+    // CSRF failure (403 with CSRF detail) — refresh token and retry once.
+    // Ordinary authorization 403 responses are never retried.
+    if (res.status === 403 && isCsrfError(data)) {
+      await refreshCsrfToken();
+      res = await fetch(`${API_BASE}${path}`, {
+        credentials: 'include',
+        ...options,
+        headers: buildHeaders(),
+        signal: controller.signal,
+      });
+      text = await res.text();
+      data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    }
+
     if (res.status === 401) throw new AuthRequiredError(normalizeError(data, 401));
     if (!res.ok) throw new Error(normalizeError(data, res.status));
+
+    // Session changes give a new session cookie; drop the old token so the next
+    // request fetches one bound to the new session.
+    if (path === '/auth/login' || path === '/auth/register' || path === '/auth/logout'
+      || path === '/auth/demo') {
+      resetCsrfToken();
+    }
     return data;
   } catch (err) {
     if (err instanceof AuthRequiredError) throw err;
@@ -96,6 +176,7 @@ export const api = {
   analyze: (payload) => request('/analyze', { method: 'POST', body: JSON.stringify(payload) }),
   resumeAssist: (payload) => request('/resume/assist', { method: 'POST', body: JSON.stringify(payload) }),
   extractResume: async (file) => {
+    await initCsrfToken();
     const form = new FormData();
     form.append('file', file);
     const controller = new AbortController();
@@ -104,6 +185,7 @@ export const api = {
       const res = await fetch(`${API_BASE}/resume/extract`, {
         method: 'POST',
         credentials: 'include',
+        headers: attachCsrf({}),
         body: form,
         signal: controller.signal,
       });
@@ -147,6 +229,7 @@ export const api = {
   updateApplication: (id, payload) => request(`/applications/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   deleteApplication: (id) => request(`/applications/${id}`, { method: 'DELETE' }),
   importApplicationsCsv: async (file, dryRun = true) => {
+    await initCsrfToken();
     const form = new FormData();
     form.append('file', file);
     const controller = new AbortController();
@@ -155,6 +238,7 @@ export const api = {
       const res = await fetch(`${API_BASE}/applications/import?dry_run=${dryRun ? 'true' : 'false'}`, {
         method: 'POST',
         credentials: 'include',
+        headers: attachCsrf({}),
         body: form,
         signal: controller.signal,
       });
@@ -199,13 +283,14 @@ export const api = {
   dismissAutomationItem: (id) => request(`/automation/queue/${id}/dismiss`, { method: 'POST' }),
   aiStatus: () => request('/ai/status'),
   downloadTailoredPdf: async (payload) => {
+    await initCsrfToken();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
       const res = await fetch(`${API_BASE}/resume/tailored-pdf`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: attachCsrf({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
@@ -227,13 +312,14 @@ export const api = {
     } finally { clearTimeout(timer); }
   },
   downloadTailoredDocx: async (payload) => {
+    await initCsrfToken();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
       const res = await fetch(`${API_BASE}/resume/tailored-docx`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: attachCsrf({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
         signal: controller.signal,
       });

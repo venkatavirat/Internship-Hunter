@@ -38,6 +38,8 @@ An AI-powered internship discovery and application management workspace for univ
    - Uses HTTP-only session cookies (`ih_session`) backed by PBKDF2 password hashes and hashed tokens in `user_sessions`.
    - Landing page and Job Discovery routes work anonymously; personal profile, Job Fit, resume, tracker, automation, and AI diagnostics require authentication and isolate data by `user_id`.
    - Includes a configurable local-development demo account (disabled automatically in `APP_ENV=production`).
+   - **CSRF protection:** session-bound synchronizer tokens stored on the server in `user_sessions.csrf_token`. The frontend fetches `GET /api/csrf-token` and sends `X-CSRF-Token` on state-changing requests. Missing, malformed, random, or cross-session tokens receive HTTP 403. Logout is protected. Login and registration are exempt.
+   - **Rate limiting:** login/registration throttling uses a shared Redis store when `AUTH_REDIS_URL` is set and reachable, and falls back to an in-process limiter otherwise.
 
 ---
 
@@ -166,6 +168,7 @@ All backend settings live in [`backend/app/config.py`](backend/app/config.py) an
 | `NVIDIA_ENABLED` / `OLLAMA_ENABLED` / `LITELLM_ENABLED` | `false` | Optional disabled-by-default providers |
 | `AI_DAILY_REQUEST_LIMIT` / `AI_DAILY_TOKEN_LIMIT` | `200` / `2000000` | Daily free-tier safety caps; `ai_paid_usage_ceiling_inr` is locked to `0.0` |
 | `AUTOMATION_SECRET` | _(empty)_ | Shared secret accepted in `X-Automation-Secret` for scheduled `/api/automation/run` and `/api/emails/sync-scheduled` triggers |
+| `AUTH_REDIS_URL` | _(empty)_ | Optional Redis URL for shared rate-limit counters across instances; when unset or unreachable, an in-process fallback is used |
 | `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` | _(empty)_ | Google OAuth client for read-only Gmail API access; provider stays disabled when blank |
 | `OUTLOOK_CLIENT_ID` / `OUTLOOK_CLIENT_SECRET` | _(empty)_ | Microsoft Entra OAuth client for read-only Microsoft Graph mail access; provider stays disabled when blank |
 | `OUTLOOK_TENANT` | `common` | Microsoft identity tenant for Outlook OAuth/token endpoints |
@@ -179,7 +182,8 @@ All backend settings live in [`backend/app/config.py`](backend/app/config.py) an
 
 ## Database Setup & Migrations
 
-- **Local SQLite:** Startup (`init_db()` in `backend/app/db.py`) runs `Base.metadata.create_all`, then executes idempotent additive column/index helpers (`_ensure_job_listing_columns`, `_ensure_user_ownership_columns`, `_ensure_application_columns`, `_ensure_automation_columns`, `_ensure_match_result_schema`) without deleting or overwriting existing records. New lifecycle tables (`application_events`, `email_accounts`, `email_oauth_states`, `email_messages`, `email_sync_runs`) are created automatically, and existing `applications`/`automation_settings` tables receive additive columns.
+- **Local SQLite:** Startup (`init_db()` in `backend/app/db.py`) runs `Base.metadata.create_all`, then executes idempotent additive column/index helpers (`_ensure_job_listing_columns`, `_ensure_user_ownership_columns`, `_ensure_application_columns`, `_ensure_automation_columns`, `_ensure_match_result_schema`, `_ensure_user_session_columns`) without deleting or overwriting existing records. New lifecycle tables (`application_events`, `email_accounts`, `email_oauth_states`, `email_messages`, `email_sync_runs`) are created automatically, and existing `applications`/`automation_settings` tables receive additive columns.
+- **User sessions / CSRF field:** `user_sessions.csrf_token` (`VARCHAR(64)`, nullable) is created for new databases by `create_all`. Existing databases receive it through the idempotent `_ensure_user_session_columns()` migration (`ALTER TABLE user_sessions ADD COLUMN csrf_token VARCHAR(64)`), which is safe on SQLite and PostgreSQL. See [`docs/DATABASE.md`](docs/DATABASE.md).
 - **Managed PostgreSQL:** Run `python backend/scripts/init_db.py` before boot when `DB_AUTO_CREATE=false`.
 
 ---
@@ -190,6 +194,7 @@ All routes are mounted under `/api`:
 
 - **Health & Auth (Public):**
   - `GET /api/health` — Backend health, active environment, non-secret `ai_configured` / `ai_mode` flags
+  - `GET /api/csrf-token` — Returns a session-bound CSRF token (`csrf_token`); store it on the authenticated `UserSession` when signed in
   - `GET /api/auth/status`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/demo`, `POST /api/auth/logout`, `GET /api/auth/me`
 - **Public Job Discovery & Protected Matching:**
   - `GET /api/jobs/search`, `GET /api/jobs/suggestions`, `GET /api/jobs/{job_id}` (**Public**)
@@ -246,6 +251,7 @@ npm run build
 - **No external auto-submission:** Automation never fills third-party forms, bypasses logins/CAPTCHAs, or submits applications without explicit human action.
 - **Email OAuth requires provider credentials:** Gmail and Outlook connections stay disabled until `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET` or `OUTLOOK_CLIENT_ID`/`OUTLOOK_CLIENT_SECRET` and `EMAIL_TOKEN_ENCRYPTION_KEY` are configured. Callback URIs must be registered in Google Cloud / Microsoft Entra. Live provider mailbox sync could not be tested without those credentials; parsing, OAuth callback handling, token refresh/encryption, provider payload parsing, sync, review, and disconnect flows are covered with deterministic tests/mocks.
 - **External dependencies:** Live Remotive/Arbeitnow/Jobicy availability and Gemini free-tier quotas depend on external network APIs; core search cache and deterministic scoring remain functional offline.
-- **Frontend chunk size:** Production Vite JS bundle (`dist/assets/index-*.js`) is ~522 kB minified (no dynamic route splitting configured yet).
+- **Frontend chunk size:** Production Vite JS bundle (`dist/assets/index-*.js`) is ~578 kB minified (no dynamic route splitting configured yet).
+- **Shared rate limiting:** Redis-backed limiting is implemented and verified against a local Redis instance. Cross-instance behavior on Vercel serverless was not load-tested; configure `AUTH_REDIS_URL` for multi-instance deployments.
 
 > Advisory notice: Match scores, skill gap suggestions, and tailored resume phrasing are advisory only. Review every claim and original job posting before applying.

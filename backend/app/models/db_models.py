@@ -35,6 +35,7 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     user_agent_hash: Mapped[str] = mapped_column(String(64), default="")
     ip_hash: Mapped[str] = mapped_column(String(64), default="")
+    csrf_token: Mapped[str | None] = mapped_column(String(64), default=None)
 
 
 class Profile(Base):

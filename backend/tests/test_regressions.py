@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 # Ensure the shared isolated test DB/app setup from test_api runs first.
-from tests.test_api import client as shared_client  # noqa: F401
+from tests.test_api import client as shared_client, CSRFTestClient  # noqa: F401
 from app.db import SessionLocal
 from app.main import app
 from app.models.db_models import AIProviderState, AIUsageDaily, AIUsageEvent
@@ -17,7 +17,7 @@ from app.services.ai_errors import AIServiceError
 
 
 def _new_user_client() -> TestClient:
-    client = TestClient(app)
+    client = CSRFTestClient(app)
     email = f"regression-{uuid.uuid4().hex[:10]}@example.test"
     res = client.post("/api/auth/register", json={"email": email, "password": "test-pass-12345"})
     assert res.status_code == 200, res.text
